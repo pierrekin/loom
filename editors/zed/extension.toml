@@ -12,7 +12,7 @@ repository = "https://github.com/pierrekin/loom"
 # loom's public repository names itself here instead, at the commit before the one holding this.
 [grammars.loom]
 repository = "https://github.com/pierrekin/loom"
-rev = "8410122b7ca767afe756a89a0fe625486efc5597"
+rev = "892310e4814531558eb5cf554c940e9d4f92457c"
 path = "tree-sitter-loom"
 
 # `loom lsp`, from the plugin in the project's Plugins, so that it is always the compiler the
