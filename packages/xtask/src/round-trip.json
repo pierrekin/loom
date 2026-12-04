@@ -1,0 +1,8 @@
+{
+  "refused": {
+    "/Game/Loom/Examples/delegates/BP_LoomDelegates": "since Loom can't write a variable that holds a delegate",
+    "/Game/Loom/Examples/held/BP_LoomHeld": "MeshBodySetup, which holds /Game/Loom/Examples/held/BP_LoomHeld.BP_LoomHeld_C:Mesh_GEN_VARIABLE.BodySetup_0, an object the component made itself but not as a default subobject",
+    "/Game/Loom/Examples/timed/BPI_LoomTimed": "since Loom can't write a variable that holds a delegate"
+  },
+  "unstable": {}
+}

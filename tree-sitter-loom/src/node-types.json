@@ -1,5 +1,149 @@
 [
   {
+    "type": "animation_declaration",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "animation_track",
+          "named": true
+        },
+        {
+          "type": "field_initializers",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "animation_section",
+    "named": true,
+    "fields": {
+      "class": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "array_type",
+            "named": true
+          },
+          {
+            "type": "class_type",
+            "named": true
+          },
+          {
+            "type": "map_type",
+            "named": true
+          },
+          {
+            "type": "path",
+            "named": true
+          },
+          {
+            "type": "set_type",
+            "named": true
+          },
+          {
+            "type": "soft_type",
+            "named": true
+          },
+          {
+            "type": "type_identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "field_initializers",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "animation_track",
+    "named": true,
+    "fields": {
+      "class": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "array_type",
+            "named": true
+          },
+          {
+            "type": "class_type",
+            "named": true
+          },
+          {
+            "type": "map_type",
+            "named": true
+          },
+          {
+            "type": "path",
+            "named": true
+          },
+          {
+            "type": "set_type",
+            "named": true
+          },
+          {
+            "type": "soft_type",
+            "named": true
+          },
+          {
+            "type": "type_identifier",
+            "named": true
+          }
+        ]
+      },
+      "widget": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "animation_section",
+          "named": true
+        },
+        {
+          "type": "field_initializers",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "arguments",
     "named": true,
     "fields": {},
@@ -862,6 +1006,16 @@
             "named": true
           }
         ]
+      },
+      "parent": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
       }
     },
     "children": {
@@ -1106,6 +1260,10 @@
         "required": false,
         "types": [
           {
+            "type": "call",
+            "named": true
+          },
+          {
             "type": "string",
             "named": true
           }
@@ -1157,12 +1315,32 @@
           }
         ]
       },
+      "output": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
       "parameters": {
         "multiple": false,
         "required": false,
         "types": [
           {
             "type": "parameters",
+            "named": true
+          }
+        ]
+      },
+      "properties": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "field_initializers",
             "named": true
           }
         ]
@@ -1294,6 +1472,16 @@
     "type": "field_initializer",
     "named": true,
     "fields": {
+      "field": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
       "name": {
         "multiple": false,
         "required": true,
@@ -2503,7 +2691,7 @@
       },
       "value": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "array",
@@ -3455,6 +3643,32 @@
     }
   },
   {
+    "type": "named_slot",
+    "named": true,
+    "fields": {
+      "content": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "widget_declaration",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "parameter",
     "named": true,
     "fields": {
@@ -3817,6 +4031,104 @@
     }
   },
   {
+    "type": "setting_declaration",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "array",
+            "named": true
+          },
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call",
+            "named": true
+          },
+          {
+            "type": "float",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "index_expression",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "make",
+            "named": true
+          },
+          {
+            "type": "map",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "method_call",
+            "named": true
+          },
+          {
+            "type": "none",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "path",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "soft_type",
     "named": true,
     "fields": {
@@ -3866,6 +4178,14 @@
       "required": true,
       "types": [
         {
+          "type": "animation_declaration",
+          "named": true
+        },
+        {
+          "type": "canvas_declaration",
+          "named": true
+        },
+        {
           "type": "category_declaration",
           "named": true
         },
@@ -3907,6 +4227,10 @@
         },
         {
           "type": "interface_declaration",
+          "named": true
+        },
+        {
+          "type": "setting_declaration",
           "named": true
         },
         {
@@ -4478,6 +4802,10 @@
       "required": false,
       "types": [
         {
+          "type": "named_slot",
+          "named": true
+        },
+        {
           "type": "widget_declaration",
           "named": true
         }
@@ -4488,6 +4816,16 @@
     "type": "widget_declaration",
     "named": true,
     "fields": {
+      "bind": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "field_initializers",
+            "named": true
+          }
+        ]
+      },
       "children": {
         "multiple": false,
         "required": false,
@@ -4725,11 +5063,19 @@
     "named": false
   },
   {
+    "type": "animation",
+    "named": false
+  },
+  {
     "type": "array",
     "named": false
   },
   {
     "type": "at",
+    "named": false
+  },
+  {
+    "type": "bind",
     "named": false
   },
   {
@@ -4739,6 +5085,10 @@
   {
     "type": "break",
     "named": false
+  },
+  {
+    "type": "canvas_declaration",
+    "named": true
   },
   {
     "type": "category",
@@ -4755,6 +5105,10 @@
   },
   {
     "type": "component",
+    "named": false
+  },
+  {
+    "type": "const",
     "named": false
   },
   {
@@ -4874,6 +5228,10 @@
     "named": false
   },
   {
+    "type": "readonly",
+    "named": false
+  },
+  {
     "type": "ref",
     "named": false
   },
@@ -4882,7 +5240,15 @@
     "named": false
   },
   {
+    "type": "section",
+    "named": false
+  },
+  {
     "type": "set",
+    "named": false
+  },
+  {
+    "type": "setting",
     "named": false
   },
   {
@@ -4898,11 +5264,23 @@
     "named": false
   },
   {
+    "type": "spawn",
+    "named": false
+  },
+  {
     "type": "string",
     "named": true
   },
   {
     "type": "struct",
+    "named": false
+  },
+  {
+    "type": "track",
+    "named": false
+  },
+  {
+    "type": "transient",
     "named": false
   },
   {

@@ -1,5 +1,9 @@
 blueprint BP_LoomInheritance : BP_LoomInterfaces at /Game/Loom/Examples/inheritance/BP_LoomInheritance
 
+// Defaults of variables the parent declares.
+default Elapsed = 1.5
+default Kinds = ["near", "far"]
+
 // The parent implements the interface, so this Blueprint does too, and overrides the parent's
 // handler of its function.
 on OnEvaluate(t: float) -> float {
@@ -11,5 +15,11 @@ fn Evaluated() -> float {
 }
 
 fn Inherited() -> bool {
-    return implements(self, DataflowSimulationActor)
+    return KismetSystemLibrary.DoesImplementInterface(self, DataflowSimulationActor)
+}
+
+// A local declared with no value starts at its zero.
+fn Unset() -> float {
+    let at: Vector
+    return at.X + at.Y + at.Z
 }

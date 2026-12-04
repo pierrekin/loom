@@ -275,6 +275,31 @@ fn F() {
             (integer)))))))
 
 ================================================================================
+A function with a const ref parameter
+================================================================================
+
+blueprint B : Actor at /Game/B
+fn Show(state: const ref S_State) {
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (header
+    (identifier)
+    (type_identifier
+      (identifier))
+    (path))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier
+          (identifier))))
+    (block)))
+
+================================================================================
 Maps, soft references and for loops
 ================================================================================
 
@@ -474,6 +499,76 @@ default Tags = BP_Other.Tags
     (member_expression
       (identifier)
       (identifier))))
+
+================================================================================
+A component under another
+================================================================================
+
+blueprint B : Actor at /Game/B
+component Lamp: StaticMeshComponent
+component Bulb: PointLightComponent in Lamp
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (header
+    (identifier)
+    (type_identifier
+      (identifier))
+    (path))
+  (component_declaration
+    (identifier)
+    (type_identifier
+      (identifier)))
+  (component_declaration
+    (identifier)
+    (type_identifier
+      (identifier))
+    (identifier)))
+
+================================================================================
+A component's field of the object a field holds
+================================================================================
+
+blueprint B : Actor at /Game/B
+component Mesh: DynamicMeshComponent(MeshObject.bEnableMeshGenerator: true)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (header
+    (identifier)
+    (type_identifier
+      (identifier))
+    (path))
+  (component_declaration
+    (identifier)
+    (type_identifier
+      (identifier))
+    (field_initializers
+      (field_initializer
+        (identifier)
+        (identifier)
+        (boolean)))))
+
+================================================================================
+Settings
+================================================================================
+
+blueprint W : UserWidget at /Game/W
+setting bCanCallInitializedWithoutPlayerContext = true
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (header
+    (identifier)
+    (type_identifier
+      (identifier))
+    (path))
+  (setting_declaration
+    (identifier)
+    (boolean)))
 
 ================================================================================
 Use
@@ -1031,3 +1126,145 @@ event Pulse(times: int) {
                     (continue_statement
                       label: (identifier))))
                 (break_statement)))))))))
+
+================================================================================
+An event node's handler
+================================================================================
+
+blueprint B : Actor at /Game/B
+
+on InputKey(InputKey: "V", bControl: true).Pressed(key: Key) {
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (header
+    (identifier)
+    (type_identifier
+      (identifier))
+    (path))
+  (event_handler
+    (identifier)
+    (field_initializers
+      (field_initializer
+        (identifier)
+        (string))
+      (field_initializer
+        (identifier)
+        (boolean)))
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier
+          (identifier))))
+    (block)))
+
+================================================================================
+A widget's animation
+================================================================================
+
+blueprint W : UserWidget at /Game/W
+
+animation Blink(PlaybackRange: "Inclusive:0:Exclusive:60000") {
+    track Sign: MovieSceneFloatTrack(PropertyBinding: MovieScenePropertyBinding(PropertyName: "RenderOpacity")) {
+        section MovieSceneFloatSection(SectionRange: "Inclusive:0:Inclusive:60000")
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (header
+    (identifier)
+    (type_identifier
+      (identifier))
+    (path))
+  (animation_declaration
+    (identifier)
+    (field_initializers
+      (field_initializer
+        (identifier)
+        (string)))
+    (animation_track
+      (identifier)
+      (type_identifier
+        (identifier))
+      (field_initializers
+        (field_initializer
+          (identifier)
+          (make
+            (identifier)
+            (field_initializer
+              (identifier)
+              (string)))))
+      (animation_section
+        (type_identifier
+          (identifier))
+        (field_initializers
+          (field_initializer
+            (identifier)
+            (string)))))))
+
+================================================================================
+An enum value's localized label
+================================================================================
+
+enum E_Season at /Game/E_Season {
+    NewEnumerator0 nsloctext("", "BEEDEF244CD3E36BFB23C299E214F130", "Spring")
+    NewEnumerator1 "Summer"
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (enum_declaration
+    (identifier)
+    (path)
+    (enum_value
+      (identifier)
+      (call
+        (identifier)
+        (arguments
+          (string)
+          (string)
+          (string))))
+    (enum_value
+      (identifier)
+      (string))))
+
+================================================================================
+A root canvas and a local declared with no value
+================================================================================
+
+blueprint W : UserWidget at /Game/W
+
+canvas
+
+fn F() -> Vector {
+    let at: Vector
+    return at
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (header
+    (identifier)
+    (type_identifier
+      (identifier))
+    (path))
+  (canvas_declaration)
+  (function_declaration
+    (identifier)
+    (parameters)
+    (type_identifier
+      (identifier))
+    (block
+      (let_statement
+        (identifier)
+        (type_identifier
+          (identifier)))
+      (return_statement
+        (identifier)))))

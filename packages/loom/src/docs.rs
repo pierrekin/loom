@@ -58,7 +58,7 @@ pub fn pages() -> Vec<Page> {
 pub fn list() -> String {
     let pages = pages();
     let width = pages.iter().map(|p| p.name.len()).max().unwrap_or(0);
-    pages.iter().map(|p| format!("{:width$}  {}: {}\n", p.name, p.title, p.description)).collect()
+    pages.iter().map(|p| format!("{:width$}  {}\n", p.name, p.description)).collect()
 }
 
 pub fn page(name: &str) -> Result<String> {

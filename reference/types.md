@@ -1,6 +1,6 @@
 ---
 title: Types
-description: The types values can have, and how to write them.
+description: The types a value can have.
 sidebar:
   order: 2
 ---
@@ -8,7 +8,9 @@ sidebar:
 ## Plain types
 
 `bool`, `int`, `int64`, `float`, `string`, `name` and `text` are the Blueprint types of the same
-names. A `float` is a double, as Blueprint floats are. The [built-ins](/reference/builtins/) list
+names. A `float` is a double, as Blueprint floats are. A `float32` is a float held in 32 bits, as
+many of the engine's are: it is a `float` in every expression, and only the variable, parameter or
+return value declared `float32` is held so. The [built-ins](/reference/builtins/) list
 each one with what converts to it.
 
 ```loom
@@ -24,19 +26,24 @@ var Label: text = "Hello"
 ## Classes, structs and enums
 
 A class, a struct or an enum is written by its name, or by its path when the name is ambiguous.
-[Names](/reference/#names) says which one a name means, and how `use` picks among several.
+[Names](/reference/#names) says which one a name means, and how `use` picks among several. A
+struct written by its path is made by its path too, and an enum's value is its path in backticks,
+then the value.
 
 ```loom
 var Target: Actor
 var Where: Vector2D
 var Group: ETickingGroup = ETickingGroup.TG_PostPhysics
 var Other: /Script/Engine.Actor
+var Corner: /Script/CoreUObject.Vector2D = /Script/CoreUObject.Vector2D(X: 1.0)
+var Late: /Script/Engine.ETickingGroup = `/Script/Engine.ETickingGroup`.TG_PostPhysics
 ```
 
 A variable of a class holds an object of that class, or `none`.
 
 An enum's value is held as a number from 0 to 255. `int(value)` gives the number, and
-`Enum(number)` the value it stands for, whether the enum names that number or not.
+`Enum(number)` the value it stands for, whether the enum names that number or not. A value goes
+where a function takes a byte, as the number, as Blueprints wire it.
 
 ```loom
 var Group: ETickingGroup = ETickingGroup.TG_PostPhysics
@@ -73,8 +80,19 @@ fn Cuts() -> bool {
 ```
 
 A value is written by its name, as `E_Tool.Saw`, and the editor shows its name too. A string after
-the name is what the editor shows instead, such as in a dropdown in the Details panel. A `//`
-comment above the enum or a value becomes its tooltip.
+the name is what the editor shows instead, its display name, such as in a dropdown in the Details
+panel. A `//` comment above the enum or a value becomes its tooltip.
+
+A display name is a text, so it can be a localized one, `nsloctext(namespace, key, source)`, as the
+enum editor gives each value it makes. Blueprints and saved games hold a value by its name, which
+the enum editor makes up, so an enum it made keeps those names, `NewEnumerator0` and on:
+
+```loom
+enum E_Season at /Game/Types/E_Season {
+    NewEnumerator0 nsloctext("", "BEEDEF244CD3E36BFB23C299E214F130", "Spring")
+    NewEnumerator1 nsloctext("", "3A51D2B64E1F9C0A7B8E2D4C6F013579", "Summer")
+}
+```
 
 An enum has at least one value and at most 255, each listed once, and no two are shown alike:
 
@@ -242,6 +260,21 @@ var Stock: map<string, int>
 var Grid: array<array<int>>
 ```
 
+An array or a set of objects goes where one of their base class is expected, as in Blueprints: an
+`array<Pawn>` is an `array<Actor>` too.
+
+```loom
+var Pawns: array<Pawn>
+
+fn Count(actors: array<Actor>) -> int {
+    return actors.Length()
+}
+
+fn F() -> int {
+    return Count(Pawns)
+}
+```
+
 ## Classes as values
 
 `class<T>` holds a class that is `T` or a subclass of it.
@@ -260,6 +293,6 @@ anything.
 var Engine: soft<class<Actor>> = /Script/Engine.Actor
 
 fn Spawnable() -> bool {
-    return Engine.valid()
+    return valid(Engine)
 }
 ```

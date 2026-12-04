@@ -1,0 +1,7 @@
+blueprint WBP_LoomVeiled : UserWidget at /Game/Loom/Examples/veiled/WBP_LoomVeiled
+
+// A root canvas of its own, which clicks pass through, holding a row laid out in its slot, since
+// `at` places a widget only on the canvas loom makes.
+widget Veil: CanvasPanel(Visibility: ESlateVisibility.HitTestInvisible) {
+    widget Row: HorizontalBox slot(LayoutData: AnchorData(Offsets: Margin(Bottom: 40.0, Left: 10.0, Right: 200.0, Top: 20.0)))
+}

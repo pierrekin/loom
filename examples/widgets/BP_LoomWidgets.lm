@@ -1,0 +1,23 @@
+blueprint BP_LoomWidgets : Actor at /Game/Loom/Examples/widgets/BP_LoomWidgets
+
+var Made: bool = false
+var Owned: bool = false
+var Doubled: int = 0
+
+// A widget made with no owner given, which the engine gives the world's first player, if any.
+fn Make() {
+    let panel = create_widget(WBP_LoomPanel)
+    Made = panel != none
+}
+
+// A widget owned by the player given, which is the first player's controller.
+fn MakeOwned() {
+    let player = GameplayStatics.GetPlayerController(0)
+    let panel = create_widget(WBP_LoomPanel, player)
+    Owned = player != none && panel != none && panel.GetOwningPlayer() == player
+}
+
+// A widget's const function, called from outside it.
+fn Double() {
+    Doubled = create_widget(WBP_LoomPanel).Doubled(21)
+}

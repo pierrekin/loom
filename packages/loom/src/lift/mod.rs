@@ -1,5 +1,5 @@
-//! Lifting: from cooked Blueprints, structs and enums, as CUE4Parse writes a package to JSON,
-//! back to loom source.
+//! Lifting: from cooked Blueprints, structs and enums, as `loom_cooked` hands them over, back to
+//! loom source.
 //!
 //! A cooked Blueprint keeps its classes, properties, defaults and components, and its logic only
 //! as the bytecode the Blueprint compiler made of its graphs. The lifter reads the bytecode's
@@ -39,7 +39,9 @@ mod blueprint;
 pub mod bytecode;
 pub mod code;
 mod emit;
+pub mod graph;
 pub mod flow;
+mod loom_built;
 mod loops;
 pub mod input;
 pub mod print;
@@ -51,7 +53,6 @@ use anyhow::{anyhow, Context, Result};
 
 use crate::syntax::{self, Enum, EnumValue, Field, Source, Span, Struct, TypeName};
 use crate::types::TypeDb;
-use input::Package;
 use program::Program;
 
 /// Why the lifter refused something, which says what would let it through.
@@ -101,16 +102,16 @@ impl Refused {
     }
 }
 
-/// One lifted asset: its package path, and its source, or why it could not be lifted.
+/// One lifted asset: its path, and its source, or why it could not be lifted.
 pub struct Lifted {
     pub path: String,
     pub source: Result<String>,
 }
 
-/// Lifts every package: each is read against the others, so they can use each other's
+/// Lifts every asset: each is read against the others, so they can use each other's
 /// Blueprints, structs and enums, and against the project's types.
-pub fn lift(db: &TypeDb, packages: Vec<Package>) -> Result<Vec<Lifted>> {
-    let mut program = Program::read(db, packages)?;
+pub fn lift(db: &TypeDb, assets: Vec<loom_cooked::Asset>) -> Result<Vec<Lifted>> {
+    let mut program = Program::read(db, assets)?;
     let mut out = Vec::new();
     for (path, err) in std::mem::take(&mut program.unread) {
         let err = err.context(format!("reading {path}"));
@@ -123,11 +124,13 @@ pub fn lift(db: &TypeDb, packages: Vec<Package>) -> Result<Vec<Lifted>> {
         out.push(Lifted { path: e.path.clone(), source: Ok(print::source(&lift_enum(e))) });
     }
     for bp in &program.blueprints {
-        let source = if bp.interface {
-            blueprint::lift_interface(&program, bp).map(|i| print::source(&Source::Interface(i)))
-        } else {
-            blueprint::lift(&program, bp).map(|file| print::source(&Source::Blueprint(file)))
-        };
+        let source = program.in_blueprint(bp, || {
+            if bp.interface {
+                blueprint::lift_interface(&program, bp).map(|i| print::source(&Source::Interface(i)))
+            } else {
+                blueprint::lift(&program, bp).map(|file| print::source(&Source::Blueprint(file)))
+            }
+        });
         // What is printed must read back, or the printer and the parser disagree.
         let source = source.and_then(|text| {
             syntax::parse_source(&text).map_err(|err| anyhow!("the lifted source does not parse: {err}\n{text}"))?;
@@ -136,6 +139,45 @@ pub fn lift(db: &TypeDb, packages: Vec<Package>) -> Result<Vec<Lifted>> {
         out.push(Lifted { path: bp.path.clone(), source: source.with_context(|| format!("lifting {}", bp.path)) });
     }
     Ok(out)
+}
+
+/// Each Blueprint's graphs drawn from its bytecode, as `graph` draws them, by its class's path.
+pub fn graphs(db: &TypeDb, assets: Vec<loom_cooked::Asset>) -> Result<Vec<(String, Result<graph::Drawn>)>> {
+    let program = Program::read(db, assets)?;
+    let mut out = Vec::new();
+    for bp in program.blueprints.iter().filter(|bp| !bp.interface) {
+        let ops = program.in_blueprint(bp, || graph::graphs(&program, bp)).with_context(|| format!("drawing {}", bp.path));
+        out.push((bp.class.clone(), ops));
+    }
+    Ok(out)
+}
+
+/// A Blueprint's ops as a source builds them, with its graphs replaced by those drawn from its
+/// bytecode: its members and defaults kept, and every node, wire and pin's value, and every
+/// function loom made to hold an event's handler, replaced.
+pub fn with_graphs(doc: &mut crate::ops::Document, graphs: graph::Drawn) {
+    use crate::ops::Op;
+    // A handler's function, which its event's node calls, stays when the class was built by Loom
+    // and so its cooked bytecode has that function too.
+    let drawn: std::collections::HashSet<&str> = graphs.ops.iter().filter_map(|op| match op {
+        Op::Node { graph, .. } => Some(graph.as_str()),
+        _ => None,
+    }).collect();
+    let handler = |name: &str| crate::built::handled_event(name).is_some() && !drawn.contains(name);
+    doc.ops.retain(|op| match op {
+        Op::Node { .. } | Op::Link { .. } | Op::Default { .. } => false,
+        Op::Function { name, .. } => !handler(name),
+        _ => true,
+    });
+    for op in &mut doc.ops {
+        match op {
+            Op::Function { name, locals, .. } => *locals = graphs.locals.get(name).cloned().unwrap_or_default(),
+            Op::Blueprint { drawn, .. } => *drawn = true,
+            _ => {}
+        }
+    }
+    let at = doc.ops.iter().position(|op| matches!(op, Op::Compile)).unwrap_or(doc.ops.len());
+    doc.ops.splice(at..at, graphs.ops);
 }
 
 fn lift_struct(program: &Program, s: &program::UserStruct) -> Result<Source> {
@@ -154,7 +196,14 @@ fn lift_enum(e: &program::UserEnum) -> Source {
     let values = e
         .values
         .iter()
-        .map(|(_, name)| EnumValue { name: name.clone(), label: None, doc: None, span: Span::default() })
+        .zip(&e.labels)
+        .map(|((_, name), label)| EnumValue {
+            name: name.clone(),
+            label: label.as_ref().map(|(text, _)| text.clone()),
+            localized: label.as_ref().and_then(|(_, key)| key.clone()),
+            doc: None,
+            span: Span::default(),
+        })
         .collect();
     Source::Enum(Enum { name: e.name.clone(), path: e.path.clone(), values, doc: None, span: Span::default() })
 }

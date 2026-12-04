@@ -1,5 +1,5 @@
 {
-  "version": 0,
+  "version": 1,
   "ops": [
     {"op":"blueprint","path":"/Game/Loom/Examples/cells/BP_LoomCells","parent":"/Script/Engine.Actor","source":"examples/cells/BP_LoomCells.lm"},
     {"op":"variable","name":"Start","type":"struct:/Game/Loom/Examples/cell/S_LoomCell.S_LoomCell","default":"(X=2)","description":"A struct declared by another source, used by its name."},

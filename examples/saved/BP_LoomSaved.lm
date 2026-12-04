@@ -1,0 +1,11 @@
+blueprint BP_LoomSaved : Actor at /Game/Loom/Examples/saved/BP_LoomSaved
+
+// A property the engine saves but no panel shows, given a default as data, and read back
+// through its getter.
+default RayTracingGroupId = 7
+
+var Group: int = 0
+
+fn Read() {
+    Group = GetRayTracingGroupId()
+}

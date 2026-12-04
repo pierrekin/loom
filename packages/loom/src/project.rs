@@ -95,9 +95,10 @@ pub struct Compiled {
 }
 
 impl Compiled {
-    /// Writes each Blueprint's ops to a file named after its package, which no other Blueprint
-    /// shares: `/Game/X/BP_A` to `Game/X/BP_A.json`. Then `build.json`: the version of Loom that
-    /// made them, and those files in the order to apply them. Nothing is written when there is
+    /// Writes each Blueprint's build plan to a file named after its package, which no other
+    /// Blueprint shares: `/Game/X/BP_A` to `Game/X/BP_A.json`. Then `build.json`: the version of
+    /// Loom that made them, and those files in the order to apply them. Nothing is written when
+    /// there is
     /// nothing to build.
     pub fn write(&self, out_dir: &Path) -> Result<()> {
         if self.blueprints.is_empty() {
@@ -116,27 +117,64 @@ impl Compiled {
 
         // A Blueprint uses another, or an enum, when its ops name the other's class or the enum.
         // Each is applied after those it uses, since its nodes refer to them.
-        let mut order: Vec<&str> = Vec::new();
-        while order.len() < docs.len() {
+        let mut order: Vec<String> = Vec::new();
+        let mut done: Vec<&str> = Vec::new();
+        while done.len() < docs.len() {
             let next = docs.iter().find(|(class, ops)| {
-                !order.contains(class)
-                    && docs.iter().all(|(other, _)| other == class || order.contains(other) || !ops.contains(*other))
+                !done.contains(class) && docs.iter().all(|(other, _)| other == class || done.contains(other) || !ops.contains(*other))
             });
-            match next {
-                Some((class, _)) => order.push(class),
-                None => {
-                    let left: Vec<&str> = docs.iter().map(|(class, _)| *class).filter(|class| !order.contains(class)).collect();
-                    bail!("these Blueprints use each other in a cycle: {}", left.join(", "))
+            if let Some((class, _)) = next {
+                done.push(class);
+                order.push(file_of(class));
+                continue;
+            }
+            // Blueprints that use each other, as the editor lets them, are built in steps, as
+            // the editor makes them: each class first, then each one's members, which may be of
+            // the others' classes, and only then each one's graphs, which may use the others'
+            // members. Whatever uses them is built with them.
+            let left: Vec<usize> = (0..docs.len()).filter(|&i| !done.contains(&docs[i].0)).collect();
+            let (blueprints, others): (Vec<usize>, Vec<usize>) = left.iter().partition(|&&i| matches!(self.blueprints[i].2.ops.first(), Some(ops::Op::Blueprint { .. })));
+            for (step, keep) in [("class", declares_class as fn(&ops::Op) -> bool), ("members", declares_member)] {
+                for &i in &blueprints {
+                    let (class, doc) = (&docs[i].0, &self.blueprints[i].2);
+                    let part = ops::Document { version: doc.version, ops: doc.ops.iter().filter(|op| keep(op)).cloned().collect() };
+                    let file = file_of(class).replace(".json", &format!(".{step}.json"));
+                    let out = out_dir.join(&file);
+                    std::fs::write(&out, part.to_json() + "\n").with_context(|| format!("writing {}", out.display()))?;
+                    order.push(file);
+                }
+                if step == "class" {
+                    order.extend(others.iter().map(|&i| file_of(docs[i].0)));
                 }
             }
+            order.extend(blueprints.iter().map(|&i| file_of(docs[i].0)));
+            done.extend(left.iter().map(|&i| docs[i].0));
         }
         let manifest = serde_json::json!({
             "version": env!("CARGO_PKG_VERSION"),
-            "order": order.iter().map(|class| file_of(class)).collect::<Vec<_>>(),
+            "order": order,
         });
         std::fs::write(out_dir.join("build.json"), serde_json::to_string_pretty(&manifest)? + "\n")?;
         Ok(())
     }
+}
+
+/// The ops that make a Blueprint's class and nothing in it, for the first step of building
+/// Blueprints that use each other.
+fn declares_class(op: &ops::Op) -> bool {
+    matches!(op, ops::Op::Blueprint { .. } | ops::Op::Compile | ops::Op::Save)
+}
+
+/// The ops that make a Blueprint's members, which others' graphs may use, without its graphs. A
+/// custom event's node is one, since it makes the function another's call of the event is made
+/// from.
+fn declares_member(op: &ops::Op) -> bool {
+    declares_class(op)
+        || matches!(
+            op,
+            ops::Op::Implement { .. } | ops::Op::Widget { .. } | ops::Op::Variable { .. } | ops::Op::Component { .. } | ops::Op::Dispatcher { .. } | ops::Op::Function { .. }
+                | ops::Op::Node { kind: ops::NodeKind::CustomEvent { .. }, .. }
+        )
 }
 
 impl Check {
@@ -503,6 +541,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(&project.root);
         assert!(!check.ok);
         assert!(check.missing.contains(&"HudQuestEntry".to_string()), "{:?}", check.missing);
+    }
+
+    #[test]
+    fn blueprints_that_use_each_other_are_built_in_steps() {
+        // Each class first, then each one's members, then each one's graphs.
+        let project = project("cycle", &[
+            ("X/BP_A.lm", "blueprint BP_A : Actor at /Game/X/BP_A\nvar Other: BP_B\n"),
+            ("X/BP_B.lm", "blueprint BP_B : Actor at /Game/X/BP_B\nvar Other: BP_A\n"),
+            ("X/BP_C.lm", "blueprint BP_C : Actor at /Game/X/BP_C\n"),
+        ]);
+        let compiled = project.compile().unwrap();
+        assert!(compiled.check.ok, "{}", compiled.check.text());
+        let out = project.root.join("ops");
+        compiled.write(&out).unwrap();
+        let manifest: Value = serde_json::from_str(&std::fs::read_to_string(out.join("build.json")).unwrap()).unwrap();
+        let order: Vec<String> = manifest["order"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect();
+        let class_step = std::fs::read_to_string(out.join("Game/X/BP_A.class.json")).unwrap();
+        let members_step = std::fs::read_to_string(out.join("Game/X/BP_A.members.json")).unwrap();
+        let _ = std::fs::remove_dir_all(&project.root);
+        let at = |file: &str| order.iter().position(|f| f == file).unwrap_or_else(|| panic!("{file} not in {order:?}"));
+        for step in ["class", "members"] {
+            for other in ["BP_A", "BP_B"] {
+                assert!(at(&format!("Game/X/{other}.{step}.json")) < at("Game/X/BP_A.json"), "{order:?}");
+            }
+        }
+        assert!(at("Game/X/BP_A.class.json") < at("Game/X/BP_B.members.json"), "{order:?}");
+        assert!(!order.iter().any(|f| f.starts_with("Game/X/BP_C.c") || f.starts_with("Game/X/BP_C.m")), "{order:?}");
+        assert!(!class_step.contains("\"variable\""), "{class_step}");
+        assert!(members_step.contains("\"variable\""), "{members_step}");
+    }
+
+    #[test]
+    fn a_custom_event_is_a_member_of_blueprints_that_use_each_other() {
+        // Its node makes the function the other's graphs call, so it is there before they are built.
+        let project = project("cycle-event", &[
+            ("X/BP_A.lm", "blueprint BP_A : Actor at /Game/X/BP_A\nvar Other: BP_B\nevent Told(n: int) {\n}\nfn Tell() {\n    Other.Heard()\n}\n"),
+            ("X/BP_B.lm", "blueprint BP_B : Actor at /Game/X/BP_B\nvar Other: BP_A\nevent Heard() {\n    Other.Told(1)\n}\n"),
+        ]);
+        let compiled = project.compile().unwrap();
+        assert!(compiled.check.ok, "{}", compiled.check.text());
+        let out = project.root.join("ops");
+        compiled.write(&out).unwrap();
+        let members_step = std::fs::read_to_string(out.join("Game/X/BP_B.members.json")).unwrap();
+        let _ = std::fs::remove_dir_all(&project.root);
+        assert!(members_step.contains("\"custom_event\""), "{members_step}");
+        assert!(!members_step.contains("\"call\""), "{members_step}");
     }
 
     #[test]

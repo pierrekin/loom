@@ -6,6 +6,8 @@
     {"name": "another value", "call": "Cuts", "set": {"Holding": "Chisel"}, "expect": {"return": "false"}},
     {"name": "a value's number is its place", "call": "Place", "set": {"Holding": "Chisel"}, "expect": {"return": "2"}},
     {"name": "a match over a declared enum", "call": "Sound", "set": {"Holding": "Saw"}, "expect": {"return": "rasp"}},
-    {"name": "a match's else", "call": "Sound", "set": {"Holding": "Chisel"}, "expect": {"return": "tap"}}
+    {"name": "a match's else", "call": "Sound", "set": {"Holding": "Chisel"}, "expect": {"return": "tap"}},
+    {"name": "a value as a string by its name and by its number", "call": "Spelled", "set": {"Holding": "Saw"}, "expect": {"return": "E_LoomTool::Saw 1"}},
+    {"name": "a value from its number", "call": "PickSecond", "expect": {"Holding": "Saw"}}
   ]
 }

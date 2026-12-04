@@ -4,7 +4,7 @@
 use zed_extension_api::{self as zed, settings::LspSettings, Command, LanguageServerId, Os, Worktree};
 
 /// The plugin's descriptor, which says the project has it.
-const PLUGIN: &str = "Plugins/LoomEditor/LoomEditor.uplugin";
+const PLUGIN: &str = "Plugins/Loom/Loom.uplugin";
 
 struct Loom;
 
@@ -27,7 +27,7 @@ impl zed::Extension for Loom {
                 // serves a folder that isn't the project's own, such as its Content.
                 None => worktree.which("loom").ok_or_else(|| {
                     format!(
-                        "found no loom to run: {} has no {PLUGIN}, and there is no loom on the PATH. Open an Unreal project with the LoomEditor plugin, put loom on the PATH, or set lsp.loom.binary.path in Zed's settings",
+                        "found no loom to run: {} has no {PLUGIN}, and there is no loom on the PATH. Open an Unreal project with the Loom plugin, put loom on the PATH, or set lsp.loom.binary.path in Zed's settings",
                         worktree.root_path()
                     )
                 })?,
@@ -54,7 +54,7 @@ fn plugin_program(worktree: &Worktree) -> Option<String> {
         Os::Linux => "Linux/loom",
     };
     let separator = if os == Os::Windows { "\\" } else { "/" };
-    let path = format!("{root}/Plugins/LoomEditor/Binaries/ThirdParty/Loom/{file}");
+    let path = format!("{root}/Plugins/Loom/Binaries/ThirdParty/Loom/{file}");
     Some(path.replace('/', separator))
 }
 

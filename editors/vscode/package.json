@@ -2,7 +2,7 @@
   "name": "loom",
   "displayName": "Loom",
   "description": "Loom language support",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "pierrekin",
   "author": "Pierre Hugo",
   "license": "Zlib",
@@ -72,7 +72,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "The `loom` to run as the language server, in place of the one in the project's `Plugins/LoomEditor/Binaries/ThirdParty/Loom`. A relative path is from the project's folder, the one with its `.uproject`."
+          "markdownDescription": "The `loom` to run as the language server, in place of the one in the project's `Plugins/Loom/Binaries/ThirdParty/Loom`. A relative path is from the project's folder, the one with its `.uproject`."
         },
         "loom.server.args": {
           "type": "array",

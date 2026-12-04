@@ -14,6 +14,9 @@ pub struct Code<S, C> {
 pub enum Insn<S, C> {
     /// Anything that runs and goes on to the next instruction.
     Stmt(S),
+    /// `EX_Nothing`, or a tracepoint the editor's compile leaves: goes on to the next
+    /// instruction, doing nothing.
+    Nothing,
     /// A call that waits, such as `Delay`. The VM goes on to the next instruction at once, which
     /// normally ends the thread, and once the wait is over the event graph is entered again at
     /// `resume`, with the flow stack as the graph's preamble leaves it.

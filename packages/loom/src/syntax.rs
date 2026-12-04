@@ -76,12 +76,14 @@ pub struct Enum {
     pub span: Span,
 }
 
-/// A value of an enum. `label` is what the editor shows for it, `Sword "Great Sword"`, when it is
-/// not the name.
+/// A value of an enum. `label` is what the editor shows for it, its display name, `Sword "Great
+/// Sword"`, when it is not the name. `localized` is the label's namespace and key, when it is a
+/// localized text, `Sword nsloctext("", "4F2A…", "Great Sword")`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumValue {
     pub name: String,
     pub label: Option<String>,
+    pub localized: Option<(String, String)>,
     pub doc: Option<String>,
     pub span: Span,
 }
@@ -162,14 +164,17 @@ pub enum Item {
     /// `editable` shows it in the editor's Details panel, where each instance can set it. `doc` is
     /// its tooltip there.
     /// `private var`, which only this Blueprint can read or set, is `private`.
-    Var { name: String, ty: TypeName, default: Option<Expr>, editable: bool, private: bool, doc: Option<String>, span: Span },
+    /// `readonly var`, which no graph may set, is `read_only`: the editor's Blueprint Read Only.
+    /// `transient var`, whose value is never saved, is `transient`: the editor's Transient.
+    Var { name: String, ty: TypeName, default: Option<Expr>, editable: bool, spawn: bool, read_only: bool, transient: bool, private: bool, doc: Option<String>, span: Span },
     /// An event dispatcher: other objects bind to it, and `Name.broadcast(args)` calls them all.
     Dispatcher { name: String, params: Vec<ParamDecl>, doc: Option<String>, span: Span },
     /// `doc` is the run of `//` lines directly above it, which becomes its tooltip.
     ///
     /// `private` or `protected` before it limits who may call it, and `pure` makes it a pure node,
     /// with no exec pins, run each time its value is read. `pure mut` lets a pure function change
-    /// what is outside it too.
+    /// what is outside it too. `const` lets it be called where the Blueprint is only read, such as
+    /// from a widget's `OnPaint`, and so it changes none of the Blueprint's variables.
     Fn {
         name: String,
         params: Vec<ParamDecl>,
@@ -178,6 +183,7 @@ pub enum Item {
         doc: Option<String>,
         access: Access,
         pure: Purity,
+        constant: bool,
         span: Span,
     },
     /// The palette category every function of the Blueprint is listed under.
@@ -187,30 +193,89 @@ pub enum Item {
     /// placed on the tree's root canvas; without, and outside any other widget, it is the tree's
     /// root. The widgets in its `{ ... }` block are its children, and come after it, each naming it
     /// as `parent`. `slot(field: value, ...)` sets the fields of the slot that holds it in its
-    /// parent, such as its padding and alignment.
+    /// parent, such as its padding and alignment. In a user widget's block, `slot Name { widget
+    /// ... }` puts the widget in the user widget's named slot `Name`, as `named_slot`.
+    /// `bind(field: Source, ...)` binds each field to a function of the Blueprint, or to a
+    /// variable or a path through one, which the widget reads its value from as it draws: the
+    /// Details panel's Bind.
     Widget {
         name: String,
         class: TypeName,
         fields: Vec<(String, Expr)>,
         slot: Vec<(String, Expr)>,
+        binds: Vec<WidgetBind>,
         place: Option<[i64; 4]>,
         parent: Option<String>,
+        named_slot: Option<String>,
         span: Span,
     },
     /// A handler for an event the parent class declares, naming the event's parameters. An event
     /// that returns a value, such as a validator's, names its return type too. With `component`,
     /// `on Component.Dispatcher`, it handles a dispatcher of one of the Blueprint's components.
-    On { component: Option<String>, event: String, params: Vec<ParamDecl>, ret: Option<TypeName>, body: Vec<Stmt>, span: Span },
+    /// With `node`, `on Node(property: value, ...).Output`, it handles an exec output of a node
+    /// that is an event of its own, such as Input Key, and `event` is the node's name.
+    On { component: Option<String>, event: String, node: Option<NodeEvent>, params: Vec<ParamDecl>, ret: Option<TypeName>, body: Vec<Stmt>, span: Span },
     /// `event Name(params) { }`: a custom event of the Blueprint's own. It is called as a function
     /// is, but gives nothing back and may wait, since it runs in the event graph.
     Event { name: String, params: Vec<ParamDecl>, body: Vec<Stmt>, doc: Option<String>, span: Span },
+    /// A widget Blueprint's animation, `animation Name(field: value, ...) { ... }`, as its
+    /// movie scene holds it: the fields its movie scene sets, such as its playback range, and in its
+    /// block a `track Widget: Class(field: value, ...) { ... }` for each track of a widget of the
+    /// tree, holding a `section Class(field: value, ...)` for each of the track's sections, each
+    /// field set from text as the Details panel sets it.
+    Animation { name: String, fields: Vec<(String, Expr)>, tracks: Vec<AnimationTrack>, span: Span },
     /// A component the Blueprint is built with, `component Name: Class(field: value, ...)`, with
-    /// literal values for the fields of its template, as the Details panel sets them.
-    Component { name: String, class: TypeName, fields: Vec<(String, Expr)>, span: Span },
+    /// literal values for the fields of its template, as the Details panel sets them. With
+    /// `in Parent` it hangs under `parent`, a scene component of the Blueprint's own declared
+    /// before it, as the Components panel puts one dropped onto another.
+    Component { name: String, class: TypeName, fields: Vec<(String, Expr)>, parent: Option<String>, span: Span },
     /// `default Name = value`: the Blueprint's own default for a property its parent declares, as
-    /// the Class Defaults panel sets it. `path` may go on into the property's struct fields. The
-    /// value is a literal, or `Class.Name`, another class's default for it, copied whole.
+    /// the Class Defaults panel sets it. `path` may go on into the property's struct fields, or
+    /// into the fields of a component the parent makes, as the Details panel sets them on an
+    /// inherited component. The value is a literal, or `Class.Name`, another class's default for
+    /// it, copied whole.
     Default { path: Vec<String>, value: Expr, span: Span },
+    /// `setting Name = value`: a property of the Blueprint asset itself, as the Class Settings
+    /// panel sets it, which the compiler copies into the class it makes, such as a widget
+    /// Blueprint's `bCanCallInitializedWithoutPlayerContext`. The value is a literal.
+    Setting { name: String, value: Expr, span: Span },
+    /// `canvas`: a widget Blueprint's root canvas, made even with no widget placed on it.
+    Canvas { span: Span },
+}
+
+/// A track of an animation, of a widget of the tree, with its sections.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnimationTrack {
+    pub widget: String,
+    pub class: TypeName,
+    pub fields: Vec<(String, Expr)>,
+    pub sections: Vec<AnimationSection>,
+    pub span: Span,
+}
+
+/// A section of an animation's track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnimationSection {
+    pub class: TypeName,
+    pub fields: Vec<(String, Expr)>,
+    pub span: Span,
+}
+
+/// A widget's field bound to what it reads its value from, `field: Source.Path`: the names from
+/// the Blueprint's function or variable on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WidgetBind {
+    pub field: String,
+    pub path: Vec<String>,
+    pub span: Span,
+}
+
+/// What `on Node(property: value, ...).Output` gives a node that is an event of its own: its
+/// properties, as its Details panel sets them, and the exec output the handler runs on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeEvent {
+    pub properties: Vec<(String, Expr)>,
+    pub output: String,
 }
 
 /// Who may call a function, as Blueprint's access specifier says.
@@ -242,6 +307,9 @@ pub struct ParamDecl {
     pub name: String,
     pub ty: TypeName,
     pub by_ref: bool,
+    /// `const ref`: passed by reference, but the function may not change it, as the editor's
+    /// Const box beside Pass-by-Reference makes it. A call passes it as it passes an input.
+    pub constant: bool,
     /// `out`: an output of the function rather than an input. The body assigns it as it would a
     /// local, and a call gives it as a member of the call's outputs.
     pub out: bool,
@@ -258,7 +326,8 @@ pub struct TypeName {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
-    Let { name: String, ty: Option<TypeName>, value: Expr, span: Span },
+    /// `let name: Type` has no value: it declares the local and sets nothing.
+    Let { name: String, ty: Option<TypeName>, value: Option<Expr>, span: Span },
     /// `target` is a name or a member.
     Assign { target: Expr, value: Expr, span: Span },
     Return { value: Option<Expr>, span: Span },
@@ -283,6 +352,9 @@ pub enum Stmt {
     /// or `otherwise` when none does.
     Match { value: Expr, arms: Vec<(Vec<Expr>, Vec<Stmt>)>, otherwise: Option<Vec<Stmt>>, span: Span },
     Expr(Expr),
+    /// A `//` comment on a line of its own, which only the lifter makes, to say what a source
+    /// cannot: where it filled in something the cooked code left out. Lowering passes over it.
+    Comment(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -294,6 +366,8 @@ pub struct Expr {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     Int(i64),
+    /// A whole number above the greatest int64, which only a uint64 field holds.
+    UInt(u64),
     Float(f64),
     Bool(bool),
     Str(String),
@@ -307,6 +381,8 @@ pub enum ExprKind {
     Call(String, Vec<Expr>, bool),
     /// `Struct(field: value, ...)`: a struct with the fields given, the rest zero.
     Make(String, Vec<(String, Expr)>),
+    /// `name: value`, a call's argument given by name, as each of format()'s values is.
+    Named(String, Box<Expr>),
     /// `array[index]`.
     Index(Box<Expr>, Box<Expr>),
     /// `[]`: an empty array.
@@ -401,8 +477,8 @@ pub const RESERVED: &[&str] = &["break", "continue", "else", "for", "if", "let",
 /// The words that mean something only where the parser expects them, such as `var` at the start
 /// of an item or `out` before a parameter's name. Anywhere else each is a name like any other.
 pub const CONTEXTUAL: &[&str] = &[
-    "at", "blueprint", "category", "component", "default", "dispatcher", "editable", "editor", "enum", "event", "fn", "implements", "in",
-    "interface", "mut", "on", "out", "private", "protected", "pure", "ref", "size", "slot", "struct", "use", "var", "widget",
+    "animation", "at", "bind", "blueprint", "canvas", "category", "component", "const", "default", "dispatcher", "editable", "editor", "enum", "event", "fn", "implements", "in",
+    "interface", "mut", "on", "out", "private", "protected", "pure", "readonly", "ref", "section", "setting", "size", "slot", "spawn", "struct", "track", "transient", "use", "var", "widget",
 ];
 
 /// The words that are this object and its parent's version of it.
@@ -456,7 +532,10 @@ pub const CONSTRUCTS: &[&str] = &[
     "var",
     "var with a default",
     "editable var",
+    "spawn var",
     "private var",
+    "readonly var",
+    "transient var",
     "doc comment",
     "dispatcher",
     "fn",
@@ -464,30 +543,41 @@ pub const CONSTRUCTS: &[&str] = &[
     "fn returning a value",
     "pure fn",
     "pure mut fn",
+    "const fn",
     "private fn",
     "protected fn",
     "ref parameter",
+    "const ref parameter",
     "out parameter",
     "parameter with a default",
     "category",
     "widget",
     "widget placed on the canvas",
+    "canvas",
     "widget fields",
     "widget in a widget",
+    "widget in a named slot",
     "widget slot fields",
+    "widget bindings",
     "component",
     "component fields",
+    "component in a component",
+    "component field of a held object",
     "default",
+    "setting",
     "on",
     "on with parameters",
     "on returning a value",
     "on a component's dispatcher",
+    "on an event node",
+    "animation",
     "bind",
     "unbind",
     "unbind_all",
     "super call",
     "let",
     "let with a type",
+    "let with no value",
     "assign",
     "assign a member",
     "assign an item",
@@ -538,6 +628,7 @@ pub const CONSTRUCTS: &[&str] = &[
     "|",
     "call",
     "struct literal",
+    "named value",
     "index",
     "empty array",
     "array literal",
@@ -627,7 +718,7 @@ impl File {
 #[cfg_attr(not(test), allow(dead_code))] // read only by the reference's tests
 fn item_constructs(item: &Item, out: &mut std::collections::BTreeSet<&'static str>) {
     match item {
-        Item::Var { ty, default, editable, private, doc, .. } => {
+        Item::Var { ty, default, editable, spawn, read_only, transient, private, doc, .. } => {
             out.insert("var");
             type_constructs(ty, out);
             if let Some(default) = default {
@@ -637,8 +728,17 @@ fn item_constructs(item: &Item, out: &mut std::collections::BTreeSet<&'static st
             if *editable {
                 out.insert("editable var");
             }
+            if *spawn {
+                out.insert("spawn var");
+            }
             if *private {
                 out.insert("private var");
+            }
+            if *read_only {
+                out.insert("readonly var");
+            }
+            if *transient {
+                out.insert("transient var");
             }
             if doc.is_some() {
                 out.insert("doc comment");
@@ -659,8 +759,11 @@ fn item_constructs(item: &Item, out: &mut std::collections::BTreeSet<&'static st
                 out.insert("doc comment");
             }
         }
-        Item::Fn { params, ret, body, doc, access, pure, .. } => {
+        Item::Fn { params, ret, body, doc, access, pure, constant, .. } => {
             out.insert("fn");
+            if *constant {
+                out.insert("const fn");
+            }
             match pure {
                 Purity::Impure => {}
                 Purity::Pure => {
@@ -699,8 +802,14 @@ fn item_constructs(item: &Item, out: &mut std::collections::BTreeSet<&'static st
             out.insert("implements");
             type_constructs(interface, out);
         }
-        Item::Widget { class, fields, slot, place, parent, .. } => {
+        Item::Widget { class, fields, slot, binds, place, parent, named_slot, .. } => {
             out.insert("widget");
+            if !binds.is_empty() {
+                out.insert("widget bindings");
+            }
+            if named_slot.is_some() {
+                out.insert("widget in a named slot");
+            }
             type_constructs(class, out);
             if place.is_some() {
                 out.insert("widget placed on the canvas");
@@ -718,10 +827,16 @@ fn item_constructs(item: &Item, out: &mut std::collections::BTreeSet<&'static st
                 expr_constructs(value, out);
             }
         }
-        Item::On { component, params, ret, body, .. } => {
+        Item::On { component, node, params, ret, body, .. } => {
             out.insert("on");
             if component.is_some() {
                 out.insert("on a component's dispatcher");
+            }
+            if let Some(node) = node {
+                out.insert("on an event node");
+                for (_, value) in &node.properties {
+                    expr_constructs(value, out);
+                }
             }
             if !params.is_empty() {
                 out.insert("on with parameters");
@@ -733,11 +848,29 @@ fn item_constructs(item: &Item, out: &mut std::collections::BTreeSet<&'static st
             }
             block_constructs(body, out);
         }
-        Item::Component { class, fields, .. } => {
+        Item::Animation { fields, tracks, .. } => {
+            out.insert("animation");
+            for (_, value) in fields.iter().chain(tracks.iter().flat_map(|t| t.fields.iter().chain(t.sections.iter().flat_map(|s| &s.fields)))) {
+                expr_constructs(value, out);
+            }
+            for t in tracks {
+                type_constructs(&t.class, out);
+                for section in &t.sections {
+                    type_constructs(&section.class, out);
+                }
+            }
+        }
+        Item::Component { class, fields, parent, .. } => {
             out.insert("component");
             type_constructs(class, out);
             if !fields.is_empty() {
                 out.insert("component fields");
+            }
+            if parent.is_some() {
+                out.insert("component in a component");
+            }
+            if fields.iter().any(|(f, _)| f.contains('.')) {
+                out.insert("component field of a held object");
             }
             for (_, value) in fields {
                 expr_constructs(value, out);
@@ -747,14 +880,23 @@ fn item_constructs(item: &Item, out: &mut std::collections::BTreeSet<&'static st
             out.insert("default");
             expr_constructs(value, out);
         }
+        Item::Setting { value, .. } => {
+            out.insert("setting");
+            expr_constructs(value, out);
+        }
+        Item::Canvas { .. } => {
+            out.insert("canvas");
+        }
     }
 }
 
 #[cfg_attr(not(test), allow(dead_code))] // read only by the reference's tests
 fn params_constructs(params: &[ParamDecl], out: &mut std::collections::BTreeSet<&'static str>) {
-    for ParamDecl { ty, by_ref, out: is_out, default, .. } in params {
+    for ParamDecl { ty, by_ref, constant, out: is_out, default, .. } in params {
         type_constructs(ty, out);
-        if *by_ref {
+        if *constant {
+            out.insert("const ref parameter");
+        } else if *by_ref {
             out.insert("ref parameter");
         }
         if *is_out {
@@ -792,7 +934,12 @@ fn block_constructs(body: &[Stmt], out: &mut std::collections::BTreeSet<&'static
                     out.insert("let with a type");
                     type_constructs(ty, out);
                 }
-                expr_constructs(value, out);
+                match value {
+                    Some(value) => expr_constructs(value, out),
+                    None => {
+                        out.insert("let with no value");
+                    }
+                }
             }
             Stmt::Assign { target, value, .. } => {
                 out.insert(match target.kind {
@@ -870,6 +1017,7 @@ fn block_constructs(body: &[Stmt], out: &mut std::collections::BTreeSet<&'static
                     block_constructs(otherwise, out);
                 }
             }
+            Stmt::Comment(_) => {}
             Stmt::Expr(e) => {
                 out.insert("call as a statement");
                 expr_constructs(e, out);
@@ -881,7 +1029,7 @@ fn block_constructs(body: &[Stmt], out: &mut std::collections::BTreeSet<&'static
 #[cfg_attr(not(test), allow(dead_code))] // read only by the reference's tests
 fn expr_constructs(e: &Expr, out: &mut std::collections::BTreeSet<&'static str>) {
     match &e.kind {
-        ExprKind::Int(_) => {
+        ExprKind::Int(_) | ExprKind::UInt(_) => {
             out.insert("integer");
         }
         ExprKind::Float(_) => {
@@ -918,6 +1066,10 @@ fn expr_constructs(e: &Expr, out: &mut std::collections::BTreeSet<&'static str>)
         ExprKind::Make(_, fields) => {
             out.insert("struct literal");
             fields.iter().for_each(|(_, v)| expr_constructs(v, out));
+        }
+        ExprKind::Named(_, value) => {
+            out.insert("named value");
+            expr_constructs(value, out);
         }
         ExprKind::Index(a, i) => {
             out.insert("index");
@@ -983,6 +1135,8 @@ enum Tok {
     /// An asset or class path, such as /Script/Engine.Actor or /Game/Loom/BP_Sum.
     Path(String),
     Int(i64),
+    /// A whole number above the greatest int64, which only a uint64 holds.
+    UInt(u64),
     Float(f64),
     Str(String),
     Punct(&'static str),
@@ -997,6 +1151,7 @@ impl fmt::Display for Tok {
             Tok::Quoted(s) => write!(f, "'`{s}`'"),
             Tok::Path(s) => write!(f, "path {s}"),
             Tok::Int(n) => write!(f, "{n}"),
+            Tok::UInt(n) => write!(f, "{n}"),
             Tok::Float(n) => write!(f, "{n}"),
             Tok::Str(s) => write!(f, "\"{s}\""),
             Tok::Punct(p) => write!(f, "'{p}'"),
@@ -1060,9 +1215,10 @@ fn lex(src: &str) -> Result<Vec<(Tok, Span)>> {
                 i += 1;
             }
             let text: String = chars[start + 2..i].iter().collect();
-            match i64::from_str_radix(&text, 16) {
-                Ok(n) => Tok::Int(n),
-                Err(_) => bail!("{span}: 0x{text} is not a hex number"),
+            match (i64::from_str_radix(&text, 16), u64::from_str_radix(&text, 16)) {
+                (Ok(n), _) => Tok::Int(n),
+                (_, Ok(n)) => Tok::UInt(n),
+                _ => bail!("{span}: 0x{text} is not a hex number"),
             }
         } else if c.is_ascii_digit() {
             while i < chars.len() && chars[i].is_ascii_digit() {
@@ -1079,9 +1235,10 @@ fn lex(src: &str) -> Result<Vec<(Tok, Span)>> {
             if is_float {
                 Tok::Float(text.parse()?)
             } else {
-                match text.parse() {
-                    Ok(n) => Tok::Int(n),
-                    Err(_) => bail!("{span}: integer {text} is too large"),
+                match (text.parse::<i64>(), text.parse::<u64>()) {
+                    (Ok(n), _) => Tok::Int(n),
+                    (_, Ok(n)) => Tok::UInt(n),
+                    _ => bail!("{span}: integer {text} is too large"),
                 }
             }
         } else if c == '`' {
@@ -1295,6 +1452,26 @@ impl Parser {
     }
 
     /// The token after the next one.
+    /// Whether `var` comes next, perhaps after `readonly`, then `transient`.
+    fn at_var(&self) -> bool {
+        self.var_at(self.pos, &["readonly", "transient"])
+    }
+
+    /// Whether `var` is the token at `at`, perhaps after some of `modifiers`, each at most once and
+    /// in their order.
+    fn var_at(&self, mut at: usize, modifiers: &[&str]) -> bool {
+        let word = |at: usize| match self.toks.get(at) {
+            Some((Tok::Ident(s), _)) => Some(s.as_str()),
+            _ => None,
+        };
+        for modifier in modifiers {
+            if word(at) == Some(*modifier) {
+                at += 1;
+            }
+        }
+        word(at) == Some("var")
+    }
+
     fn peek_second(&self) -> &Tok {
         &self.toks[(self.pos + 1).min(self.toks.len() - 1)].0
     }
@@ -1438,14 +1615,33 @@ impl Parser {
         let mut values = Vec::new();
         while !self.eat_punct("}") {
             let (name, span) = self.declared()?;
-            let label = match self.peek() {
+            let (label, localized) = match self.peek() {
                 Tok::Str(_) => match self.next() {
-                    (Tok::Str(label), _) => Some(label),
+                    (Tok::Str(label), _) => (Some(label), None),
                     _ => unreachable!(),
                 },
-                _ => None,
+                // A localized display name, as the enum editor gives one.
+                Tok::Ident(word) if word == "nsloctext" => {
+                    let at = self.span();
+                    let text = self.expr()?;
+                    let parts: Option<Vec<String>> = match &text.kind {
+                        ExprKind::Call(_, args, false) => args
+                            .iter()
+                            .map(|a| match &a.kind {
+                                ExprKind::Str(s) => Some(s.clone()),
+                                _ => None,
+                            })
+                            .collect(),
+                        _ => None,
+                    };
+                    let Some([namespace, key, source]) = parts.as_deref().map(|p| <[String; 3]>::try_from(p.to_vec()).ok()).flatten() else {
+                        bail!("{at}: a value's label is a string or nsloctext(namespace, key, source), each written out");
+                    };
+                    (Some(source), Some((namespace, key)))
+                }
+                _ => (None, None),
             };
-            values.push(EnumValue { name, label, doc: None, span });
+            values.push(EnumValue { name, label, localized, doc: None, span });
             self.end_of_line()?;
         }
         self.skip_newlines();
@@ -1525,7 +1721,7 @@ impl Parser {
         while *self.peek() != Tok::Eof {
             if self.is_keyword("widget") {
                 // A widget's children follow it.
-                let (widget, children) = self.widget(None)?;
+                let (widget, children) = self.widget(None, None)?;
                 self.end_of_line()?;
                 items.push(widget);
                 items.extend(children);
@@ -1583,6 +1779,14 @@ impl Parser {
             }
             let (name, span) = self.declared()?;
             self.expect_punct(":")?;
+            // `const` is only a word here when `ref` follows it, so a type called const is still one.
+            let constant = self.is_keyword("const") && matches!(self.peek_second(), Tok::Ident(s) if s == "ref");
+            if constant {
+                if out {
+                    bail!("{}: {name} is an output, which the function gives, so it cannot be const ref", self.span());
+                }
+                self.next();
+            }
             let by_ref = self.is_keyword("ref");
             if by_ref {
                 if out {
@@ -1610,7 +1814,7 @@ impl Parser {
                 }
                 None
             };
-            params.push(ParamDecl { name, ty, by_ref, out, default });
+            params.push(ParamDecl { name, ty, by_ref, constant, out, default });
             if !self.eat_punct(",") {
                 break;
             }
@@ -1624,11 +1828,17 @@ impl Parser {
         let editable = self.is_keyword("editable");
         if editable {
             self.next();
-            if !self.is_keyword("var") {
-                bail!("{}: expected 'var' after 'editable', found {}", self.span(), self.peek());
-            }
         }
-        // A function's access, then whether it is pure, in that order, as `private pure fn`.
+        // A variable given at spawn, on its own pin of a node that makes an object of the class.
+        let spawn = self.is_keyword("spawn") && self.var_at(self.pos + 1, &["readonly", "transient"]);
+        if spawn {
+            self.next();
+        }
+        if editable && !self.at_var() {
+            bail!("{}: expected 'var' after 'editable', found {}", self.span(), self.peek());
+        }
+        // A function's access, then whether it is pure, then whether it is const, in that order,
+        // as `private pure const fn`.
         let access = if self.is_keyword("private") {
             self.next();
             Access::Private
@@ -1649,11 +1859,31 @@ impl Parser {
         } else {
             Purity::Impure
         };
+        let constant = self.is_keyword("const");
+        if constant {
+            self.next();
+        }
         // A variable may be private too, which only this Blueprint can read or set.
-        let private_var = access == Access::Private && pure == Purity::Impure && !editable && self.is_keyword("var");
-        if (access != Access::Public || pure != Purity::Impure) && !self.is_keyword("fn") && !private_var {
+        let private_var = access == Access::Private && pure == Purity::Impure && !editable && !spawn && self.at_var();
+        // A variable that only the Blueprint's defaults and its spawn pin set, which no graph may.
+        let read_only = self.is_keyword("readonly") && self.var_at(self.pos + 1, &["transient"]);
+        if read_only {
+            self.next();
+        }
+        // A variable whose value is never saved, so each object starts from its default.
+        let transient = self.is_keyword("transient") && self.var_at(self.pos + 1, &[]);
+        if transient {
+            self.next();
+        }
+        if self.is_keyword("transient") && self.var_at(self.pos + 1, &["readonly"]) {
+            bail!("{}: write readonly first, then transient: readonly transient var", self.span());
+        }
+        if (access != Access::Public || pure != Purity::Impure || constant) && !self.is_keyword("fn") && !private_var {
             if self.is_keyword("private") || self.is_keyword("protected") {
                 bail!("{}: write the access first, then pure: private pure fn", self.span());
+            }
+            if self.is_keyword("pure") {
+                bail!("{}: write pure first, then const: pure const fn", self.span());
             }
             bail!("{}: expected 'fn', found {}", self.span(), self.peek());
         }
@@ -1663,13 +1893,13 @@ impl Parser {
             self.expect_punct(":")?;
             let ty = self.type_name()?;
             let default = if self.eat_punct("=") { Some(self.expr()?) } else { None };
-            Item::Var { name, ty, default, editable, private: private_var, doc: None, span }
+            Item::Var { name, ty, default, editable, spawn, read_only, transient, private: private_var, doc: None, span }
         } else if self.is_keyword("dispatcher") {
             self.next();
             let (name, _) = self.declared()?;
             let params = self.params(false)?;
-            if let Some(p) = params.iter().find(|p| p.by_ref) {
-                bail!("{span}: a dispatcher passes values, so {} cannot be ref", p.name);
+            if let Some(p) = params.iter().find(|p| p.by_ref && !p.constant) {
+                bail!("{span}: a dispatcher passes values or const refs, so {} cannot be ref", p.name);
             }
             if let Some(p) = params.iter().find(|p| p.out) {
                 bail!("{span}: a dispatcher passes values and gives nothing back, so {} cannot be out", p.name);
@@ -1681,7 +1911,7 @@ impl Parser {
             let (name, _) = self.declared()?;
             let params = self.params(true)?;
             let ret = if self.eat_punct("->") { Some(self.type_name()?) } else { None };
-            Item::Fn { name, params, ret, body: self.block()?, doc: None, access, pure, span }
+            Item::Fn { name, params, ret, body: self.block()?, doc: None, access, pure, constant, span }
         } else if self.is_keyword("use") {
             self.next();
             let folder = self.path()?;
@@ -1704,8 +1934,8 @@ impl Parser {
             self.not_builtin()?;
             let (name, _) = self.declared()?;
             let params = if self.is_punct("(") { self.params(false)? } else { Vec::new() };
-            if let Some(p) = params.iter().find(|p| p.by_ref || p.out) {
-                bail!("{span}: an event's parameters are values it is passed, so {} cannot be {}", p.name, if p.by_ref { "ref" } else { "out" });
+            if let Some(p) = params.iter().find(|p| (p.by_ref && !p.constant) || p.out) {
+                bail!("{span}: an event's parameters are values or const refs it is passed, so {} cannot be {}", p.name, if p.out { "out" } else { "ref" });
             }
             if self.is_punct("->") {
                 bail!("{}: an event gives nothing back; a `fn` returns a value", self.span());
@@ -1714,17 +1944,62 @@ impl Parser {
         } else if self.is_keyword("on") {
             self.next();
             let (first, _) = self.ident()?;
-            let (component, event) = if self.eat_punct(".") { (Some(first), self.ident()?.0) } else { (None, first) };
+            // `on Node(property: value, ...).Output`: the parenthesis are the node's properties
+            // when an output follows them, and otherwise the event's parameters.
+            let start = self.pos;
+            let node = match self.is_punct("(").then(|| self.fields()).and_then(Result::ok) {
+                Some(properties) if self.eat_punct(".") => Some(NodeEvent { properties, output: self.ident()?.0 }),
+                _ => {
+                    self.pos = start;
+                    None
+                }
+            };
+            let (component, event) = if node.is_none() && self.eat_punct(".") { (Some(first), self.ident()?.0) } else { (None, first) };
             let params = if self.is_punct("(") { self.params(false)? } else { Vec::new() };
             let ret = if self.eat_punct("->") { Some(self.type_name()?) } else { None };
-            Item::On { component, event, params, ret, body: self.block()?, span }
+            Item::On { component, event, node, params, ret, body: self.block()?, span }
+        } else if self.is_keyword("animation") {
+            self.next();
+            let (name, _) = self.declared()?;
+            let fields = if self.is_punct("(") { self.fields()? } else { Vec::new() };
+            let mut tracks = Vec::new();
+            self.expect_punct("{")?;
+            self.skip_newlines();
+            while !self.eat_punct("}") {
+                let span = self.span();
+                self.expect_keyword("track")?;
+                let (widget, _) = self.ident()?;
+                self.expect_punct(":")?;
+                let class = self.type_name()?;
+                let fields = if self.is_punct("(") { self.fields()? } else { Vec::new() };
+                let mut sections = Vec::new();
+                self.expect_punct("{")?;
+                self.skip_newlines();
+                while !self.eat_punct("}") {
+                    let span = self.span();
+                    self.expect_keyword("section")?;
+                    let class = self.type_name()?;
+                    let fields = if self.is_punct("(") { self.fields()? } else { Vec::new() };
+                    sections.push(AnimationSection { class, fields, span });
+                    self.end_of_line()?;
+                }
+                tracks.push(AnimationTrack { widget, class, fields, sections, span });
+                self.end_of_line()?;
+            }
+            Item::Animation { name, fields, tracks, span }
         } else if self.is_keyword("component") {
             self.next();
             let (name, _) = self.declared()?;
             self.expect_punct(":")?;
             let class = self.type_name()?;
-            let fields = if self.is_punct("(") { self.fields()? } else { Vec::new() };
-            Item::Component { name, class, fields, span }
+            let fields = if self.is_punct("(") { self.field_paths()? } else { Vec::new() };
+            let parent = if self.is_keyword("in") {
+                self.next();
+                Some(self.ident()?.0)
+            } else {
+                None
+            };
+            Item::Component { name, class, fields, parent, span }
         } else if self.is_keyword("default") {
             self.next();
             let mut path = vec![self.ident()?.0];
@@ -1733,15 +2008,23 @@ impl Parser {
             }
             self.expect_punct("=")?;
             Item::Default { path, value: self.expr()?, span }
+        } else if self.is_keyword("setting") {
+            self.next();
+            let (name, _) = self.ident()?;
+            self.expect_punct("=")?;
+            Item::Setting { name, value: self.expr()?, span }
+        } else if self.is_keyword("canvas") {
+            self.next();
+            Item::Canvas { span }
         } else {
-            bail!("{span}: expected 'var', 'fn', 'event', 'dispatcher', 'component', 'default', 'category', 'widget' or 'on', found {}", self.peek());
+            bail!("{span}: expected 'var', 'fn', 'event', 'dispatcher', 'component', 'default', 'setting', 'category', 'widget', 'animation', 'canvas' or 'on', found {}", self.peek());
         };
         self.end_of_line()?;
         Ok(item)
     }
 
     /// A widget, and after it every widget of its block, in the order they are written.
-    fn widget(&mut self, parent: Option<String>) -> Result<(Item, Vec<Item>)> {
+    fn widget(&mut self, parent: Option<String>, named_slot: Option<String>) -> Result<(Item, Vec<Item>)> {
         let span = self.span();
         self.expect_keyword("widget")?;
         let (name, _) = self.declared()?;
@@ -1762,29 +2045,81 @@ impl Parser {
         } else {
             Vec::new()
         };
+        let mut binds = Vec::new();
+        if self.is_keyword("bind") && matches!(self.peek_second(), Tok::Punct(p) if *p == "(") {
+            self.next();
+            for (field, source) in self.fields()? {
+                let mut path = Vec::new();
+                let mut at = &source;
+                loop {
+                    match &at.kind {
+                        ExprKind::Name(n) => {
+                            path.push(n.clone());
+                            break;
+                        }
+                        ExprKind::Member(object, member) => {
+                            path.push(member.clone());
+                            at = object;
+                        }
+                        _ => bail!("{}: a widget binds {field} to a function or a variable of the Blueprint, or a path through one, as bind({field}: GetValue)", source.span),
+                    }
+                }
+                path.reverse();
+                binds.push(WidgetBind { field, path, span: source.span });
+            }
+        }
         let mut children = Vec::new();
         if self.eat_punct("{") {
             self.skip_newlines();
             while !self.eat_punct("}") {
+                // `slot Name { widget ... }`: the one widget in the named slot Name.
+                let in_slot = if self.is_keyword("slot") {
+                    self.next();
+                    let (slot_name, _) = self.ident()?;
+                    self.expect_punct("{")?;
+                    self.skip_newlines();
+                    Some(slot_name)
+                } else {
+                    None
+                };
                 if !self.is_keyword("widget") {
-                    bail!("{}: a widget's block holds only widgets, found {}", self.span(), self.peek());
+                    bail!("{}: a widget's block holds only widgets and named slots, found {}", self.span(), self.peek());
                 }
-                let (child, mut descendants) = self.widget(Some(name.clone()))?;
+                let (child, mut descendants) = self.widget(Some(name.clone()), in_slot.clone())?;
                 children.push(child);
                 children.append(&mut descendants);
+                if let Some(slot_name) = in_slot {
+                    self.end_of_line()?;
+                    if !self.eat_punct("}") {
+                        bail!("{}: the named slot {slot_name} holds one widget, found {}", self.span(), self.peek());
+                    }
+                }
                 self.end_of_line()?;
             }
         }
-        Ok((Item::Widget { name, class, fields, slot, place, parent, span }, children))
+        Ok((Item::Widget { name, class, fields, slot, binds, place, parent, named_slot, span }, children))
     }
 
     /// `(field: value, ...)`, which may span lines.
     fn fields(&mut self) -> Result<Vec<(String, Expr)>> {
+        self.field_list(false)
+    }
+
+    /// A component's `(field: value, ...)`, where a field may be a path into the object a field
+    /// holds, `Held.Field`, kept as one name with its dots.
+    fn field_paths(&mut self) -> Result<Vec<(String, Expr)>> {
+        self.field_list(true)
+    }
+
+    fn field_list(&mut self, paths: bool) -> Result<Vec<(String, Expr)>> {
         self.expect_punct("(")?;
         self.skip_newlines();
         let mut fields = Vec::new();
         while !self.is_punct(")") {
-            let (field, _) = self.ident()?;
+            let (mut field, _) = self.ident()?;
+            while paths && self.eat_punct(".") {
+                field = format!("{field}.{}", self.ident()?.0);
+            }
             self.expect_punct(":")?;
             fields.push((field, self.expr()?));
             self.skip_newlines();
@@ -1824,8 +2159,12 @@ impl Parser {
             self.next();
             let (name, _) = self.declared()?;
             let ty = if self.eat_punct(":") { Some(self.type_name()?) } else { None };
+            // A local with a type and no value is declared and set to nothing.
+            if ty.is_some() && matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Punct("}")) {
+                return Ok(Stmt::Let { name, ty, value: None, span });
+            }
             self.expect_punct("=")?;
-            return Ok(Stmt::Let { name, ty, value: self.expr()?, span });
+            return Ok(Stmt::Let { name, ty, value: Some(self.expr()?), span });
         }
         if self.is_keyword("while") {
             self.next();
@@ -2055,7 +2394,16 @@ impl Parser {
         self.expect_punct("(")?;
         let mut args = Vec::new();
         while !self.is_punct(")") {
-            args.push(self.expr()?);
+            // `name: value`, an argument given by name.
+            let named = matches!(self.toks.get(self.pos).map(|t| &t.0), Some(Tok::Ident(_) | Tok::Quoted(_)))
+                && self.toks.get(self.pos + 1).map(|t| &t.0) == Some(&Tok::Punct(":"));
+            if named {
+                let (name, span) = self.ident()?;
+                self.expect_punct(":")?;
+                args.push(Expr { kind: ExprKind::Named(name, Box::new(self.expr()?)), span });
+            } else {
+                args.push(self.expr()?);
+            }
             if !self.eat_punct(",") {
                 break;
             }
@@ -2072,6 +2420,7 @@ impl Parser {
         let (tok, span) = self.next();
         let kind = match tok {
             Tok::Int(n) => ExprKind::Int(n),
+            Tok::UInt(n) => ExprKind::UInt(n),
             Tok::Float(n) => ExprKind::Float(n),
             Tok::Str(s) => ExprKind::Str(s),
             Tok::Ident(s) if s == "true" => ExprKind::Bool(true),
@@ -2124,6 +2473,8 @@ impl Parser {
                 self.expect_punct("}")?;
                 ExprKind::MapLiteral(entries)
             }
+            // A struct or an enum named by its path is made or called as one named by its name.
+            Tok::Path(path) if self.is_punct("(") => self.named(path, false)?,
             Tok::Path(path) => ExprKind::Path(path),
             Tok::Punct("(") => {
                 let inner = self.expr()?;

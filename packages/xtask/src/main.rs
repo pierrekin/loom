@@ -1,7 +1,7 @@
 //! Tasks for working on Loom, run as `cargo xtask <task>`. Each works on an Unreal project, by
-//! default the repo's own, `tests/project`, which holds no assets: the plugin and the examples are
-//! linked into it. The engine is `--engine`, else `$UE_ROOT`, else the installed engine the
-//! project's `EngineAssociation` names.
+//! default the repo's own, `tests/project`, which holds no assets: the plugin is installed into it
+//! and the examples are linked into it. The engine is `--engine`, else `$UE_ROOT`, else the
+//! installed engine the project's `EngineAssociation` names.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -21,13 +21,22 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Task {
-    /// Build the LoomEditor plugin against the engine and link it into the project, carrying the
-    /// working tree's loom and loom-mcp.
+    /// Build the Loom plugin against the engine and install a copy of it into the project,
+    /// carrying the working tree's loom and loom-mcp, with LoomInstall.json saying what it was
+    /// built from. Refuses while an editor has the project open.
     Plugin {
         #[command(flatten)]
         target: Target,
+        /// Also install LoomDev, the tools for working on Loom, which `inventory` needs.
+        #[arg(long)]
+        dev: bool,
+        /// Only put loom and loom-mcp into the plugin already installed, leaving the plugin itself
+        /// alone. The editor runs them afresh each time it needs them, so an open editor takes the
+        /// new ones without being restarted.
+        #[arg(long, conflicts_with = "dev")]
+        programs: bool,
     },
-    /// Build the LoomEditor plugin against the engine as it's released for that engine, carrying
+    /// Build the Loom plugin against the engine as it's released for that engine, carrying
     /// release builds of loom and loom-mcp, into out/package/<the engine's BuildId>/, and describe
     /// it in package.json there. Links it into no project; `examples` and `demos` take it with
     /// --plugin.
@@ -41,8 +50,8 @@ enum Task {
     Examples {
         #[command(flatten)]
         target: Target,
-        /// A plugin to link into the project and test, such as one `package` made, instead of the
-        /// one `plugin` linked.
+        /// A plugin to install into the project and test, such as one `package` made, instead of
+        /// the one `plugin` installed.
         #[arg(long, value_name = "DIR")]
         plugin: Option<PathBuf>,
     },
@@ -55,8 +64,8 @@ enum Task {
         /// The engine's root folder.
         #[arg(long, value_name = "DIR")]
         engine: Option<PathBuf>,
-        /// A plugin to link into the project and test, such as one `package` made, instead of the
-        /// one `plugin` linked.
+        /// A plugin to install into the project and test, such as one `package` made, instead of
+        /// the one `plugin` installed.
         #[arg(long, value_name = "DIR")]
         plugin: Option<PathBuf>,
     },
@@ -70,6 +79,22 @@ enum Task {
         /// The engine's root folder.
         #[arg(long, value_name = "DIR")]
         engine: Option<PathBuf>,
+    },
+    /// List everything the editor offers that Loom may have to build or read back, every node kind
+    /// with its pins and every native property, with LoomDev's LoomInventory, into
+    /// out/<project>/inventory.json. The engine's node kinds, macros and component classes are
+    /// also written to packages/loom/tests/inventory/engine-<version>.json, for the tests that run
+    /// without Unreal.
+    Inventory {
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Build a Niagara component that overrides its system's data interface parameter from a
+    /// source, and convert it back: the system is made with LoomDev's LoomNiagaraFixture, since no
+    /// scripting can add a user parameter, so it needs `plugin --dev`.
+    Niagara {
+        #[command(flatten)]
+        target: Target,
     },
     /// Remake packages/loom/tests/types/engine-<version>.json, the engine's own classes, structs
     /// and enums, from the test project, for the tests that run without Unreal.
@@ -125,6 +150,12 @@ mod platform {
 /// The programs the plugin carries.
 const PROGRAMS: [&str; 2] = ["loom", "loom-mcp"];
 
+/// The plugin's name: its folder in plugin/ and in a project's Plugins, and its descriptor's.
+const PLUGIN: &str = "Loom";
+
+/// The plugin's name before it was Loom, which an earlier install has as its folder.
+const OLD_PLUGIN: &str = "LoomEditor";
+
 fn repo() -> PathBuf {
     canonical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).expect("the repo")
 }
@@ -173,7 +204,7 @@ impl Unreal {
     }
 
     /// A name for the project in out/, unique to its folder.
-    fn slug(&self) -> String {
+    fn project_slug(&self) -> String {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
         self.project().hash(&mut hasher);
@@ -181,11 +212,22 @@ impl Unreal {
         format!("{name}-{:08x}", hasher.finish() as u32)
     }
 
+    /// A name for the project with its engine in out/, where the Blueprints it makes are. Each
+    /// engine has its own, since an engine can't load what a newer one saved.
+    fn slug(&self) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.project().hash(&mut hasher);
+        self.engine.hash(&mut hasher);
+        let name = self.project().file_name().unwrap().to_string_lossy();
+        format!("{name}-{:08x}", hasher.finish() as u32)
+    }
+
     /// Runs one of the plugin's commandlets headless, and says what it reported of itself.
     /// Returns whether it succeeded; a run that wrote no report is an error.
     fn commandlet(&self, name: &str, out: &Path, args: &[String]) -> Result<bool> {
-        if !self.project().join("Plugins/LoomEditor").exists() {
-            bail!("LoomEditor is not in {}; run cargo xtask plugin", self.project().display());
+        if !self.project().join("Plugins").join(PLUGIN).exists() {
+            bail!("{PLUGIN} is not in {}; run cargo xtask plugin", self.project().display());
         }
         let report = out.with_extension("report.json");
         let _ = std::fs::remove_file(&report);
@@ -204,7 +246,7 @@ impl Unreal {
     fn commandlet_run(&self, name: &str, out: &Path, args: &[String]) -> Result<bool> {
         let log = out.with_extension("log");
         std::fs::create_dir_all(out.parent().unwrap())?;
-        let lock = File::create(repo().join(format!("out/.{}.lock", self.slug())))?;
+        let lock = File::create(repo().join(format!("out/.{}.lock", self.project_slug())))?;
         if lock.try_lock().is_err() {
             println!("another run is using {}; waiting", self.project().display());
             lock.lock()?;
@@ -236,26 +278,42 @@ impl Unreal {
     }
 }
 
-/// The installed engine a project's EngineAssociation names: one the Epic launcher installed, or
-/// one built from source and registered, whose own version is the one named.
+/// The installed engine a project's EngineAssociation names: the one registered under that key, or
+/// else the one engine of that version, installed by the Epic launcher or built from source and
+/// registered. More than one of that version is an error, since which one is meant can't be told.
 fn find_engine(uproject: &Path) -> Result<PathBuf> {
     let text = std::fs::read_to_string(uproject)?;
     let association = serde_json::from_str::<Value>(&text)?["EngineAssociation"].as_str().unwrap_or("").to_string();
     if association.is_empty() {
         bail!("{} names no engine; give one with --engine or UE_ROOT", uproject.display());
     }
-    let mut found = launcher_engines(&association);
-    found.extend(registered_engines().into_iter().filter(|(key, path)| {
-        *key == association || engine_version(path).as_deref() == Some(association.as_str())
-    }).map(|(_, path)| path));
-    match found.into_iter().find(|path| path.join(platform::EDITOR).exists()) {
-        Some(engine) => {
-            println!("engine: {}", engine.display());
-            Ok(engine)
+    let registered = registered_engines();
+    let mut found: Vec<PathBuf> = match registered.iter().find(|(key, _)| *key == association) {
+        Some((_, path)) => vec![path.clone()],
+        None => {
+            let mut found = launcher_engines(&association);
+            found.extend(registered.into_iter()
+                .filter(|(_, path)| engine_version(path).as_deref() == Some(association.as_str()))
+                .map(|(_, path)| path));
+            found
         }
-        None => bail!(
+    };
+    found.retain(|path| path.join(platform::EDITOR).exists());
+    found.sort();
+    found.dedup();
+    match found.as_slice() {
+        [engine] => {
+            println!("engine: {}", engine.display());
+            Ok(engine.clone())
+        }
+        [] => bail!(
             "no installed engine is {association}, which {} names; give one with --engine or UE_ROOT",
             uproject.display()
+        ),
+        many => bail!(
+            "{} names {association}, and more than one installed engine is {association}:\n{}\ngive one with --engine or UE_ROOT",
+            uproject.display(),
+            many.iter().map(|path| format!("  {}", path.display())).collect::<Vec<_>>().join("\n")
         ),
     }
 }
@@ -299,6 +357,28 @@ fn engine_version(engine: &Path) -> Option<String> {
     let text = std::fs::read_to_string(engine.join("Engine/Build/Build.version")).ok()?;
     let version: Value = serde_json::from_str(&text).ok()?;
     Some(format!("{}.{}", version["MajorVersion"].as_u64()?, version["MinorVersion"].as_u64()?))
+}
+
+/// What a demo cook targets. The game is a Windows build, so a mod's materials need its D3D
+/// shaders. A Linux engine with the D3D shader format, as Whiskerwood's engines have, cooks for
+/// Windows itself, as the kit's Cook & Install does, and stages without the project's targets,
+/// which an installed engine can't build for Linux. Any other engine cooks for the host.
+struct CookTarget {
+    platform: &'static str,
+    /// What the cook calls the platform in the names of its paks.
+    cooked: &'static str,
+    skip_staging_targets: bool,
+}
+
+impl CookTarget {
+    fn for_engine(engine: &Path) -> CookTarget {
+        let d3d = engine.join("Engine/Binaries/Linux/libUnrealEditor-ShaderFormatD3DLinux.so");
+        if cfg!(target_os = "linux") && d3d.exists() {
+            CookTarget { platform: "Win64", cooked: "Windows", skip_staging_targets: true }
+        } else {
+            CookTarget { platform: platform::NAME, cooked: platform::COOKED, skip_staging_targets: false }
+        }
+    }
 }
 
 /// An engine's full version, as `5.6.1`.
@@ -360,19 +440,160 @@ fn target_dir() -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| repo().join("target"))
 }
 
-fn plugin(unreal: &Unreal) -> Result<()> {
+/// Puts loom and loom-mcp into the plugin a project already has, without building the plugin and
+/// without closing the editor. The editor runs both as programs of their own, each time it builds
+/// or says how to connect an agent, so an open editor runs whichever is there at the time.
+fn plugin_programs(unreal: &Unreal) -> Result<()> {
     build_programs(false)?;
-    // One build per project, so a build for one project never deletes the plugin another project,
-    // or its open editor, is using.
-    let out = repo().join("out").join(unreal.slug()).join("plugin/LoomEditor");
-    build_plugin(unreal, &out)?;
-    let binaries = out.join("Binaries/ThirdParty/Loom").join(platform::NAME);
+    let binaries = unreal.project().join("Plugins").join(PLUGIN).join("Binaries/ThirdParty/Loom").join(platform::NAME);
+    if !binaries.is_dir() {
+        bail!("{} has no plugin installed; run `cargo xtask plugin` first", unreal.project().display());
+    }
     for program in PROGRAMS {
         let file = format!("{program}{}", platform::EXE);
-        link(&target_dir().join("debug").join(&file), &binaries.join(&file))?;
+        // Written beside the old one and moved over it, so a run that starts midway through gets
+        // one whole program or the other.
+        let new = binaries.join(format!("{file}.new"));
+        std::fs::copy(target_dir().join("debug").join(&file), &new)?;
+        std::fs::rename(&new, binaries.join(&file))?;
     }
-    link(&out, &unreal.project().join("Plugins/LoomEditor"))?;
-    println!("built and linked: {}", unreal.project().join("Plugins/LoomEditor").display());
+    println!("installed: {}", binaries.display());
+    Ok(())
+}
+
+fn plugin(unreal: &Unreal, dev: bool) -> Result<()> {
+    refuse_open_editor(unreal)?;
+    build_programs(false)?;
+    // Built in out/ and installed as a copy, so the project keeps working whatever happens to
+    // out/, and has the plugin as a release installs it.
+    let out = repo().join("out").join(unreal.slug()).join("plugin");
+    let editor = out.join(PLUGIN);
+    build_plugin(unreal, PLUGIN, &editor)?;
+    let binaries = editor.join("Binaries/ThirdParty/Loom").join(platform::NAME);
+    std::fs::create_dir_all(&binaries)?;
+    for program in PROGRAMS {
+        let file = format!("{program}{}", platform::EXE);
+        std::fs::copy(target_dir().join("debug").join(&file), binaries.join(&file))?;
+    }
+    let stamp = working_tree_stamp(unreal, &editor)?;
+    install_loom(unreal, &editor, &stamp)?;
+    if dev {
+        let dev = out.join("LoomDev");
+        build_plugin(unreal, "LoomDev", &dev)?;
+        install(unreal, &dev, "LoomDev", &stamp)?;
+    } else {
+        // An earlier LoomDev was built beside another Loom.
+        remove_installed(&unreal.project().join("Plugins/LoomDev"))?;
+    }
+    Ok(())
+}
+
+/// What an install built from the working tree is: its commit, whether the tree had changes on top
+/// of it, and the engine it was built for.
+fn working_tree_stamp(unreal: &Unreal, plugin: &Path) -> Result<Value> {
+    let git = |args: &[&str]| -> Result<String> {
+        let output = Command::new("git").current_dir(repo()).args(args).output()?;
+        if !output.status.success() {
+            bail!("git {} failed", args.join(" "));
+        }
+        Ok(String::from_utf8(output.stdout)?.trim().to_string())
+    };
+    Ok(serde_json::json!({
+        "commit": git(&["rev-parse", "HEAD"])?,
+        "dirty": !git(&["status", "--porcelain"])?.is_empty(),
+        "programs": "debug",
+        "platform": platform::NAME,
+        "build_id": read_build_id(&plugin.join("Binaries").join(platform::NAME))?,
+        "engine_version": engine_full_version(&unreal.engine).context("the engine has no Build.version")?,
+    }))
+}
+
+/// The file an installed plugin carries saying what it was built from, which also marks it as one
+/// xtask installed and may replace.
+const STAMP: &str = "LoomInstall.json";
+
+/// Installs a built Loom plugin into the project, in place of the one xtask installed there before,
+/// under either name: the old folder would load a second LoomEditor module beside the new one.
+fn install_loom(unreal: &Unreal, plugin: &Path, stamp: &Value) -> Result<()> {
+    refuse_open_editor(unreal)?;
+    remove_installed(&unreal.project().join("Plugins").join(OLD_PLUGIN))?;
+    rename_in_uproject(&unreal.uproject)?;
+    install(unreal, plugin, PLUGIN, stamp)
+}
+
+/// Renames the old plugin to Loom where the project's descriptor enables it, since the editor
+/// refuses to open a project that enables a plugin it cannot find.
+fn rename_in_uproject(uproject: &Path) -> Result<()> {
+    let names = |text: &str| -> Result<Vec<String>> {
+        let descriptor: Value = serde_json::from_str(text).with_context(|| format!("reading {}", uproject.display()))?;
+        Ok(descriptor["Plugins"].as_array().into_iter().flatten().filter_map(|p| p["Name"].as_str()).map(str::to_string).collect())
+    };
+    let text = std::fs::read_to_string(uproject)?;
+    if !names(&text)?.iter().any(|name| name == OLD_PLUGIN) {
+        return Ok(());
+    }
+    let renamed = text.replace(&format!("\"Name\": \"{OLD_PLUGIN}\""), &format!("\"Name\": \"{PLUGIN}\""));
+    if names(&renamed)?.iter().any(|name| name == OLD_PLUGIN) {
+        bail!("{} enables the plugin {OLD_PLUGIN}; rename it to {PLUGIN} by hand", uproject.display());
+    }
+    std::fs::write(uproject, renamed)?;
+    println!("renamed the plugin {OLD_PLUGIN} to {PLUGIN} in {}", uproject.display());
+    Ok(())
+}
+
+/// Copies a built plugin into the project's Plugins/<name>, with its stamp, in place of the one
+/// xtask installed there before.
+fn install(unreal: &Unreal, plugin: &Path, name: &str, stamp: &Value) -> Result<()> {
+    refuse_open_editor(unreal)?;
+    let to = unreal.project().join("Plugins").join(name);
+    remove_installed(&to)?;
+    copy_dir(plugin, &to)?;
+    std::fs::write(to.join(STAMP), serde_json::to_string_pretty(stamp)? + "\n")?;
+    println!("installed: {}", to.display());
+    Ok(())
+}
+
+/// Removes a plugin xtask installed: a folder with its stamp, or a link from when installs were
+/// links into out/. Anything else there is someone else's.
+fn remove_installed(dir: &Path) -> Result<()> {
+    if dir.is_symlink() {
+        remove_link(dir)
+    } else if dir.join(STAMP).exists() {
+        Ok(std::fs::remove_dir_all(dir)?)
+    } else if dir.exists() {
+        bail!("{} was not installed by cargo xtask; remove it by hand", dir.display())
+    } else {
+        Ok(())
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let path = entry?.path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_dir(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Fails while an editor or a commandlet has the project open, since installing would replace the
+/// libraries it has loaded. Windows isn't asked: there the copy fails on its own, as an open
+/// editor holds its libraries.
+fn refuse_open_editor(unreal: &Unreal) -> Result<()> {
+    if cfg!(windows) {
+        return Ok(());
+    }
+    let ps = Command::new("ps").args(["axww", "-o", "args="]).output().context("running ps")?;
+    let uproject = unreal.uproject.to_string_lossy();
+    let open = String::from_utf8_lossy(&ps.stdout).lines().any(|l| l.contains("UnrealEditor") && l.contains(&*uproject));
+    if open {
+        bail!("an editor has {} open; close it first", unreal.uproject.display());
+    }
     Ok(())
 }
 
@@ -380,8 +601,8 @@ fn package(unreal: &Unreal) -> Result<()> {
     build_programs(true)?;
     let build_id = read_build_id(&unreal.engine.join("Engine/Binaries").join(platform::NAME))?;
     let dir = repo().join("out/package").join(&build_id);
-    let out = dir.join("LoomEditor");
-    build_plugin(unreal, &out)?;
+    let out = dir.join(PLUGIN);
+    build_plugin(unreal, PLUGIN, &out)?;
     let binaries = out.join("Binaries/ThirdParty/Loom").join(platform::NAME);
     std::fs::create_dir_all(&binaries)?;
     for program in PROGRAMS {
@@ -419,18 +640,18 @@ fn read_build_id(binaries: &Path) -> Result<String> {
     Ok(modules["BuildId"].as_str().with_context(|| format!("{} has no BuildId", path.display()))?.to_string())
 }
 
-/// Builds the plugin against the project's engine into `out`, as BuildPlugin packages it, with
-/// no programs.
-fn build_plugin(unreal: &Unreal, out: &Path) -> Result<()> {
+/// Builds one of the repo's plugins against the project's engine into `out`, as BuildPlugin
+/// packages it, with no programs.
+fn build_plugin(unreal: &Unreal, name: &str, out: &Path) -> Result<()> {
     if out.exists() {
         std::fs::remove_dir_all(out)?;
     }
     std::fs::create_dir_all(out.parent().unwrap())?;
     let log = out.with_extension("log");
-    println!("building LoomEditor with {} (log: {})", unreal.engine.display(), log.display());
+    println!("building {name} with {} (log: {})", unreal.engine.display(), log.display());
     let status = Command::new(unreal.engine.join(platform::UAT))
         .arg("BuildPlugin")
-        .arg(format!("-Plugin={}", repo().join("plugin/LoomEditor/LoomEditor.uplugin").display()))
+        .arg(format!("-Plugin={}", repo().join(format!("plugin/{name}/{name}.uplugin")).display()))
         .arg(format!("-Package={}", out.display()))
         .arg(format!("-TargetPlatforms={}", platform::NAME))
         .arg("-Rocket")
@@ -442,7 +663,7 @@ fn build_plugin(unreal: &Unreal, out: &Path) -> Result<()> {
         for line in text.lines().filter(|l| l.contains("error") || l.contains("FAILED")).take(30) {
             eprintln!("{line}");
         }
-        bail!("building the plugin failed; see {}", log.display());
+        bail!("building {name} failed; see {}", log.display());
     }
     // The packaged copy is the one the editor loads.
     for scratch in ["HostProject", "Intermediate"] {
@@ -451,14 +672,23 @@ fn build_plugin(unreal: &Unreal, out: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Links a plugin into the project to be tested, in place of the one there.
+/// Installs a plugin into the project to be tested, in place of the one there, stamped with the
+/// package.json `package` wrote beside it, if there is one.
 fn use_plugin(unreal: &Unreal, plugin: &Path) -> Result<()> {
     let plugin = canonical(plugin).with_context(|| format!("reading {}", plugin.display()))?;
-    if !plugin.join("LoomEditor.uplugin").exists() {
-        bail!("{} is not the LoomEditor plugin: it has no LoomEditor.uplugin", plugin.display());
+    if !plugin.join(format!("{PLUGIN}.uplugin")).exists() {
+        bail!("{} is not the {PLUGIN} plugin: it has no {PLUGIN}.uplugin", plugin.display());
     }
-    link(&plugin, &unreal.project().join("Plugins/LoomEditor"))?;
-    println!("testing the plugin in {}", plugin.display());
+    let package = plugin.parent().map(|dir| dir.join("package.json")).filter(|file| file.exists());
+    let mut stamp = match package {
+        Some(file) => serde_json::from_str(&std::fs::read_to_string(&file)?)?,
+        None => serde_json::json!({}),
+    };
+    stamp["plugin"] = plugin.to_string_lossy().into();
+    install_loom(unreal, &plugin, &stamp)?;
+    // LoomDev was built beside another Loom.
+    remove_installed(&unreal.project().join("Plugins/LoomDev"))?;
+    println!("testing the plugin from {}", plugin.display());
     Ok(())
 }
 
@@ -473,7 +703,8 @@ fn examples(unreal: &Unreal, plugin: Option<&Path>) -> Result<()> {
     // examples' build.
     let foreign = out.join("foreign");
     let reorder = out.join("reorder");
-    for (dir, content) in [(&foreign, "Content/Loom/Foreign"), (&reorder, "Content/Loom/Reorder")] {
+    let tables = out.join("tables");
+    for (dir, content) in [(&foreign, "Content/Loom/Foreign"), (&reorder, "Content/Loom/Reorder"), (&tables, "Content/Loom/Tables")] {
         if dir.exists() {
             std::fs::remove_dir_all(dir)?;
         }
@@ -483,17 +714,218 @@ fn examples(unreal: &Unreal, plugin: Option<&Path>) -> Result<()> {
     let content = out.join("examples");
     let mut tests = Vec::new();
     for example in sorted_dir(&repo().join("examples"))? {
-        link_files(&example, &content.join(example.file_name().unwrap()))?;
+        // Each example's folder starts as the example has it: its files linked, and nothing an
+        // earlier run built or lifted there, since every example is built again.
+        let dir = content.join(example.file_name().unwrap());
+        if dir.exists() {
+            for file in sorted_dir(&dir)? {
+                if !file.is_symlink() {
+                    std::fs::remove_file(&file)?;
+                }
+            }
+        }
+        link_files(&example, &dir)?;
         if example.join("test.json").exists() {
             tests.push(example.join("test.json"));
         }
     }
     link(&content, &unreal.project().join("Content/Loom/Examples"))?;
+    make_tables(unreal, &out.join("tables-run"))?;
     // Every example is built again, so a change to how the plugin applies ops is tested even
     // before the version that records it changes.
     build_and_test(unreal, &out.join("examples-run"), true, plugin.is_none(), &tests)?;
     check_foreign(unreal, &foreign, &out.join("foreign-run"))?;
-    check_reorder(unreal, &reorder, &out.join("reorder-run"))
+    check_reorder(unreal, &reorder, &out.join("reorder-run"))?;
+    check_round_trip(unreal, &content, &out.join("round-trip-run"), &tests)
+}
+
+/// Converts every example's assets back to sources with LoomConvert, builds them all again from
+/// those sources, and runs the examples' tests. It fails unless every asset converted, but for
+/// those in round-trip.json, which must be refused as it says, and unless the build remade every
+/// converted asset from its new source, so the tests run against what the round trip made. Then
+/// it converts what the round trip built and fails unless each source comes back as the first
+/// conversion wrote it: lifting what Loom built gives back the source it was built from.
+fn check_round_trip(unreal: &Unreal, content: &Path, out: &Path, tests: &[PathBuf]) -> Result<()> {
+    let result = round_trip(unreal, content, out, tests);
+    // Pass or fail, each example's folder is left as the example has it.
+    for example in sorted_dir(&repo().join("examples"))? {
+        restore_example(&example, &content.join(example.file_name().unwrap()))?;
+    }
+    result
+}
+
+/// Links an example's files into its folder in out/, after taking out a source there that isn't a
+/// link to one of them, as the round trip lifts.
+fn restore_example(example: &Path, dir: &Path) -> Result<()> {
+    if dir.exists() {
+        for file in sorted_dir(dir)? {
+            if !file.is_symlink() && file.extension().is_some_and(|e| e == "lm") {
+                std::fs::remove_file(&file)?;
+            }
+        }
+    }
+    link_files(example, dir)
+}
+
+fn round_trip(unreal: &Unreal, content: &Path, out: &Path, tests: &[PathBuf]) -> Result<()> {
+    let expected: Value = serde_json::from_str(include_str!("round-trip.json"))?;
+    let expected = expected["refused"].as_object().context("round-trip.json has no refused")?;
+    let mut assets = Vec::new();
+    for dir in sorted_dir(content)? {
+        let example = dir.file_name().unwrap().to_string_lossy().to_string();
+        for file in sorted_dir(&dir)? {
+            let name = file.file_name().unwrap().to_string_lossy().to_string();
+            if name.ends_with(".lm") {
+                remove_link(&file)?;
+            } else if let Some(asset) = name.strip_suffix(".uasset") {
+                assets.push(format!("/Game/Loom/Examples/{example}/{asset}"));
+            }
+        }
+    }
+
+    let convert = out.join("convert");
+    unreal.commandlet("LoomConvert", &convert, &[format!("-assets={}", assets.join(","))])?;
+    let report: Value = serde_json::from_str(&std::fs::read_to_string(convert.with_extension("report.json"))?)?;
+    let list = |key: &str| report[key].as_array().cloned().unwrap_or_default();
+    let mut wrong = Vec::new();
+    for error in list("errors") {
+        wrong.push(format!("error: {}", error.as_str().unwrap_or_default()));
+    }
+    let mut converted = std::collections::BTreeMap::new();
+    for entry in list("converted") {
+        converted.insert(entry["path"].as_str().unwrap_or_default().to_string(), entry["source"].as_str().unwrap_or_default().to_string());
+    }
+    let refused: std::collections::BTreeMap<String, String> = list("refused").iter()
+        .map(|r| (r["path"].as_str().unwrap_or_default().to_string(), r["reason"].as_str().unwrap_or_default().to_string()))
+        .collect();
+    for asset in &assets {
+        match (expected.get(asset).and_then(Value::as_str), converted.contains_key(asset), refused.get(asset)) {
+            (None, true, None) => {}
+            (Some(why), false, Some(reason)) if reason.contains(why) => {}
+            (Some(why), _, reason) => wrong.push(format!("{asset} should be refused with \"{why}\", but {}", reason.map_or("wasn't".to_string(), |r| format!("was refused with \"{r}\"")))),
+            (None, _, Some(reason)) => wrong.push(format!("{asset} was refused: {reason}")),
+            (None, false, None) => wrong.push(format!("{asset} was not converted")),
+        }
+    }
+    if !wrong.is_empty() {
+        for line in &wrong {
+            eprintln!("{line}");
+        }
+        bail!("the round trip did not convert the examples; see {}", convert.with_extension("report.json").display());
+    }
+    println!("converted {} of {} example assets, and refused the {} expected to be", converted.len(), assets.len(), expected.len());
+    // What the first conversion wrote, which the build is made from and the second must give back.
+    let mut first = std::collections::BTreeMap::new();
+    for (path, source) in &converted {
+        first.insert(path.clone(), std::fs::read_to_string(unreal.project().join(source)).with_context(|| format!("reading {path}'s converted source {source}"))?);
+    }
+
+    let build = out.join("build");
+    if !unreal.commandlet("LoomBuild", &build, &["-force".to_string()])? {
+        bail!("building the converted examples failed; see {}", build.with_extension("report.json").display());
+    }
+    let report: Value = serde_json::from_str(&std::fs::read_to_string(build.with_extension("report.json"))?)?;
+    let built: BTreeSet<(String, String)> = report["blueprints"].as_array().into_iter().flatten()
+        .filter(|b| b["status"] == "built")
+        .map(|b| (b["path"].as_str().unwrap_or_default().to_string(), b["source"].as_str().unwrap_or_default().to_string()))
+        .collect();
+    let unbuilt: Vec<&String> = converted.iter().filter(|(path, source)| !built.contains(&((*path).clone(), (*source).clone()))).map(|(path, _)| path).collect();
+    if !unbuilt.is_empty() {
+        for path in &unbuilt {
+            eprintln!("{path} was not built from its converted source");
+        }
+        bail!("the build did not remake every converted asset; see {}", build.with_extension("report.json").display());
+    }
+
+    let mut failed = Vec::new();
+    let mut on_converted = 0;
+    for test in tests {
+        let name = test.parent().unwrap().file_name().unwrap().to_string_lossy().to_string();
+        let blueprint: Value = serde_json::from_str(&std::fs::read_to_string(test)?)?;
+        if blueprint["blueprint"].as_str().is_some_and(|b| converted.contains_key(b)) {
+            on_converted += 1;
+        }
+        if !unreal.commandlet("LoomTest", &out.join("test").join(&name), &[format!("-test={}", test.display())])? {
+            failed.push(name);
+        }
+    }
+    if !failed.is_empty() {
+        bail!("after the round trip, these failed their tests: {}", failed.join(", "));
+    }
+    println!("rebuilt {} converted assets from their sources, and {} tests passed, {on_converted} of them against converted assets", converted.len(), tests.len());
+    check_stable(unreal, &first, &converted, out)
+}
+
+/// Converts the assets the round trip built from `first`, their first conversion's sources, by
+/// path, which are in the project at `sources`, and fails unless each converts to the same source
+/// again, but for those round-trip.json lists as unstable, which must still differ, so the list
+/// stays what is known. Each that differs is written to `out`/stable/ as its two conversions, to
+/// compare.
+fn check_stable(unreal: &Unreal, first: &std::collections::BTreeMap<String, String>, sources: &std::collections::BTreeMap<String, String>, out: &Path) -> Result<()> {
+    // LoomConvert leaves an asset that has a source alone, so the first conversion's are taken out.
+    for source in sources.values() {
+        std::fs::remove_file(unreal.project().join(source)).with_context(|| format!("taking out {source}"))?;
+    }
+    let again = out.join("convert-again");
+    let assets: Vec<&str> = first.keys().map(String::as_str).collect();
+    unreal.commandlet("LoomConvert", &again, &[format!("-assets={}", assets.join(","))])?;
+    let report: Value = serde_json::from_str(&std::fs::read_to_string(again.with_extension("report.json"))?)?;
+    let mut second = std::collections::BTreeMap::new();
+    for entry in report["converted"].as_array().cloned().unwrap_or_default() {
+        let path = entry["path"].as_str().unwrap_or_default().to_string();
+        let source = entry["source"].as_str().unwrap_or_default().to_string();
+        second.insert(path, std::fs::read_to_string(unreal.project().join(&source)).with_context(|| format!("reading the second conversion's source {source}"))?);
+    }
+    let stable = out.join("stable");
+    if stable.exists() {
+        std::fs::remove_dir_all(&stable)?;
+    }
+    let expected: Value = serde_json::from_str(include_str!("round-trip.json"))?;
+    let unstable = expected["unstable"].as_object().context("round-trip.json has no unstable")?;
+    let mut changed = Vec::new();
+    let mut known = 0;
+    for (path, text) in first {
+        match second.get(path) {
+            Some(again) if again == text => {
+                if unstable.contains_key(path) {
+                    changed.push(format!("{path} came back as it was built, so round-trip.json should no longer list it as unstable"));
+                }
+            }
+            again => {
+                if again.is_some() && unstable.contains_key(path) {
+                    known += 1;
+                }
+                let name = path.rsplit('/').next().unwrap_or(path);
+                std::fs::create_dir_all(&stable)?;
+                std::fs::write(stable.join(format!("{name}.first.lm")), text)?;
+                if let Some(again) = again {
+                    std::fs::write(stable.join(format!("{name}.second.lm")), again)?;
+                }
+                if again.is_none() || !unstable.contains_key(path) {
+                    changed.push(format!("{path}{}", if again.is_none() { ", which did not convert again" } else { " came back changed from what it built" }));
+                }
+            }
+        }
+    }
+    if !changed.is_empty() {
+        for line in &changed {
+            eprintln!("{line}");
+        }
+        bail!("{} of {} converted sources are not as round-trip.json says; see {}", changed.len(), first.len(), stable.display());
+    }
+    println!("converted the {} rebuilt assets again: {} gave back the source each was built from, and {known} the known differences round-trip.json lists", first.len(), first.len() - known);
+    Ok(())
+}
+
+/// Makes the data table the examples read rows from, which loom can't build, the editor's way.
+fn make_tables(unreal: &Unreal, out: &Path) -> Result<()> {
+    let script = repo().join("packages/xtask/src/tables/make.py");
+    let args = [format!("-script={}", script.display()), "-EnablePlugins=PythonScriptPlugin".to_string()];
+    let ran = unreal.commandlet_run("pythonscript", &out.join("make"), &args)?;
+    if !ran || !std::fs::read_to_string(out.join("make.log"))?.contains("Python script executed successfully") {
+        bail!("making the examples' data table failed; see {}", out.join("make.log").display());
+    }
+    Ok(())
 }
 
 /// Checks that an enum's values reordered while a Blueprint holding one is loaded keep what it
@@ -604,10 +1036,11 @@ fn demo_mods(unreal: &Unreal) -> Result<()> {
         bail!("labelling the demos failed");
     }
 
+    let cook = CookTarget::for_engine(&unreal.engine);
     // Staging needs the game's own target built once, though the demos need nothing compiled.
     let game = unreal.uproject.file_stem().unwrap().to_string_lossy().to_string();
     let receipt = unreal.project().join(format!("Binaries/{0}/{game}-{0}-Shipping.target", platform::NAME));
-    if !receipt.exists() {
+    if !cook.skip_staging_targets && !receipt.exists() {
         run_logged(
             Command::new(unreal.engine.join(platform::BUILD))
                 .args([&game, platform::NAME, "Shipping"])
@@ -622,9 +1055,10 @@ fn demo_mods(unreal: &Unreal) -> Result<()> {
         Command::new(unreal.engine.join(platform::UAT))
             .arg("BuildCookRun")
             .arg(format!("-project={}", unreal.uproject.display()))
-            .arg(format!("-platform={}", platform::NAME))
+            .arg(format!("-platform={}", cook.platform))
             .args(["-clientconfig=Shipping", "-cook", "-stage", "-pak", "-skipbuild", "-nocompileeditor", "-noP4"])
             .args(["-unattended", "-utf8output"])
+            .args(cook.skip_staging_targets.then_some("-SkipStagingTargets"))
             .arg(format!("-stagingdirectory={}", staged.display())),
         &out.join("cook.log"),
         "cooking",
@@ -632,9 +1066,9 @@ fn demo_mods(unreal: &Unreal) -> Result<()> {
 
     // Each pak must hold its demo's folder and nothing else, installed as <Name>.pak beside its
     // .uplugin, as the game loads a mod.
-    let paks = staged.join(platform::COOKED).join(&game).join("Content/Paks");
+    let paks = staged.join(cook.cooked).join(&game).join("Content/Paks");
     for (name, chunk) in &labels {
-        let pak = paks.join(format!("pakchunk{chunk}-{}.pak", platform::COOKED));
+        let pak = paks.join(format!("pakchunk{chunk}-{}.pak", cook.cooked));
         let listing = Command::new(unreal.engine.join(platform::PAK)).arg(&pak).arg("-List").output()?;
         let listing = String::from_utf8_lossy(&listing.stdout);
         let mount = format!("/{game}/Content/Mods/{name}/");
@@ -737,16 +1171,55 @@ fn module_of(path: &str) -> Option<&str> {
 /// the engine and the plugins it has on. The fixture keeps each one's hash, and a test says when
 /// one has changed since.
 const TEST_TYPES_INPUTS: &[&str] = &[
-    "plugin/LoomEditor/Source/LoomEditor/Private/LoomTypes.cpp",
-    "plugin/LoomEditor/Source/LoomEditor/Private/LoomTypesCommandlet.cpp",
-    "plugin/LoomEditor/Source/LoomEditor/Public/LoomTypes.h",
-    "plugin/LoomEditor/Source/LoomEditor/Public/LoomTypesCommandlet.h",
+    "plugin/Loom/Source/LoomEditor/Private/LoomTypes.cpp",
+    "plugin/Loom/Source/LoomEditor/Private/LoomTypesCommandlet.cpp",
+    "plugin/Loom/Source/LoomEditor/Public/LoomTypes.h",
+    "plugin/Loom/Source/LoomEditor/Public/LoomTypesCommandlet.h",
     "tests/project/LoomTests.uproject",
 ];
 
 fn sha256(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Makes a system whose user parameter is a curve data interface, builds BP_LoomCurve, whose
+/// component overrides it, from its source, and converts it back. It fails unless the build made
+/// the Blueprint and the conversion gives back the override.
+fn niagara(unreal: &Unreal) -> Result<()> {
+    if !unreal.project().join("Plugins/LoomDev").exists() {
+        bail!("LoomDev is not in {}; run cargo xtask plugin --dev", unreal.project().display());
+    }
+    let out = repo().join("out").join(unreal.slug());
+    let content = out.join("niagara");
+    if content.exists() {
+        std::fs::remove_dir_all(&content)?;
+    }
+    std::fs::create_dir_all(&content)?;
+    link(&content, &unreal.project().join("Content/Loom/Niagara"))?;
+    let run = out.join("niagara-run");
+    if !unreal.commandlet("LoomNiagaraFixture", &run.join("system"), &["-system=/Game/Loom/Niagara/NS_LoomCurve".to_string()])? {
+        bail!("making the system failed; see {}", run.join("system.log").display());
+    }
+    let source = include_str!("niagara/BP_LoomCurve.lm");
+    std::fs::write(content.join("BP_LoomCurve.lm"), source)?;
+    let build = run.join("build");
+    if !unreal.commandlet("LoomBuild", &build, &[])? {
+        bail!("building BP_LoomCurve failed; see {}", build.with_extension("report.json").display());
+    }
+    std::fs::remove_file(content.join("BP_LoomCurve.lm"))?;
+    let convert = run.join("convert");
+    unreal.commandlet("LoomConvert", &convert, &["-assets=/Game/Loom/Niagara/BP_LoomCurve".to_string()])?;
+    let report: Value = serde_json::from_str(&std::fs::read_to_string(convert.with_extension("report.json"))?)?;
+    let Some(converted) = report["converted"].as_array().and_then(|c| c.first()).and_then(|c| c["source"].as_str()) else {
+        bail!("BP_LoomCurve did not convert; see {}", convert.with_extension("report.json").display());
+    };
+    let back = std::fs::read_to_string(unreal.project().join(converted))?;
+    if !back.contains("TemplateParameterOverrides: NS_LoomCurve(Curve: NiagaraDataInterfaceCurve(bUseLUT: false))") {
+        bail!("BP_LoomCurve converted without its curve override:\n{back}");
+    }
+    println!("built a component that overrides a curve data interface parameter, and converted it back:\n{back}");
+    Ok(())
 }
 
 fn test_types(unreal: &Unreal) -> Result<()> {
@@ -764,6 +1237,10 @@ fn test_types(unreal: &Unreal) -> Result<()> {
     for kind in ["classes", "structs", "enums"] {
         let Value::Object(entries) = dump[kind].clone() else { bail!("the dump's {kind} is not an object") };
         kept.insert(kind.to_string(), Value::Object(entries.into_iter().filter(|(path, _)| is_engine(path)).collect()));
+    }
+    // The dump marks each property exposed on spawn, so one it does not mark is not.
+    if dump["marks_expose_on_spawn"] == Value::Bool(true) {
+        kept.insert("marks_expose_on_spawn".to_string(), Value::Bool(true));
     }
     let Some(version) = engine_full_version(&unreal.engine) else { bail!("{} says no version", unreal.engine.display()) };
     let mut files = serde_json::Map::new();
@@ -790,6 +1267,59 @@ fn test_types(unreal: &Unreal) -> Result<()> {
         "{}: {} classes, {} structs, {} enums, from {}",
         path.display(), count("classes")?, count("structs")?, count("enums")?, unreal.engine.display()
     );
+    Ok(())
+}
+
+fn inventory(unreal: &Unreal) -> Result<()> {
+    if !unreal.project().join("Plugins/LoomDev").exists() {
+        bail!("LoomDev is not in {}; run cargo xtask plugin --dev", unreal.project().display());
+    }
+    let out = repo().join("out").join(unreal.slug()).join("inventory");
+    if !unreal.commandlet("LoomInventory", &out, &[])? {
+        bail!("the inventory failed");
+    }
+    let path = out.with_extension("json");
+    std::fs::rename(out.with_extension("report.json"), &path)?;
+    println!("{}", path.display());
+
+    let dump: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+    let modules = engine_modules(&unreal.engine)?;
+    let is_engine = |path: &str| module_of(path).is_some_and(|m| modules.contains(m));
+    // A pin a source may give: an input, shown, that is not the flow of execution.
+    let inputs = |pins: &Value| -> Vec<String> {
+        let mut inputs: Vec<String> = pins.as_array().into_iter().flatten()
+            .filter(|p| p["direction"] == "in" && p["hidden"] != true && p["type"] != "exec")
+            .map(|p| format!("{}: {}", p["name"].as_str().unwrap_or_default(), p["type"].as_str().unwrap_or_default()))
+            .collect();
+        inputs.sort();
+        inputs
+    };
+    let mut nodes = serde_json::Map::new();
+    let Value::Object(all) = &dump["nodes"] else { bail!("the inventory's nodes are not an object") };
+    for (class, node) in all.iter().filter(|(class, _)| is_engine(class)) {
+        let shapes: BTreeSet<Vec<String>> = node["variants"].as_array().into_iter().flatten().map(|v| inputs(&v["pins"])).collect();
+        let mut entry = serde_json::json!({
+            "module": node["module"],
+            "palette": node["field_entries"].as_u64().unwrap_or(0) > 0 || !shapes.is_empty(),
+            "inputs": shapes,
+        });
+        if node["deprecated"] == true {
+            entry["deprecated"] = Value::Bool(true);
+        }
+        nodes.insert(class.clone(), entry);
+    }
+    let macros: serde_json::Map<String, Value> = dump["macros"].as_object().into_iter().flatten()
+        .filter(|(path, _)| path.starts_with("/Engine/"))
+        .map(|(path, pins)| (path.clone(), Value::from(inputs(pins))))
+        .collect();
+    let components: Vec<&Value> = dump["components"].as_array().into_iter().flatten().filter(|c| c.as_str().is_some_and(is_engine)).collect();
+    let version = engine_full_version(&unreal.engine).with_context(|| format!("{} says no version", unreal.engine.display()))?;
+    let minor = version.rsplit_once('.').map_or(version.as_str(), |(minor, _)| minor);
+    let fixture = serde_json::json!({ "engine": version, "nodes": nodes, "macros": macros, "components": components });
+    let path = repo().join(format!("packages/loom/tests/inventory/engine-{minor}.json"));
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(&path, serde_json::to_string_pretty(&sorted(fixture))? + "\n")?;
+    println!("{}: {} node kinds, {} macros, {} component classes", path.display(), nodes.len(), macros.len(), components.len());
     Ok(())
 }
 
@@ -824,11 +1354,16 @@ fn path_count(path: &Path, kind: &str) -> Result<usize> {
 
 fn main() -> Result<()> {
     match Cli::parse().task {
-        Task::Plugin { target } => plugin(&Unreal::new(target.project, target.engine)?),
+        Task::Plugin { target, dev, programs } => {
+            let unreal = Unreal::new(target.project, target.engine)?;
+            if programs { plugin_programs(&unreal) } else { plugin(&unreal, dev) }
+        }
         Task::Package { target } => package(&Unreal::new(target.project, target.engine)?),
         Task::Examples { target, plugin } => examples(&Unreal::new(target.project, target.engine)?, plugin.as_deref()),
         Task::Demos { project, engine, plugin } => demos(&Unreal::new(Some(project), engine)?, plugin.as_deref()),
         Task::DemoMods { project, engine } => demo_mods(&Unreal::new(Some(project), engine)?),
+        Task::Inventory { target } => inventory(&Unreal::new(target.project, target.engine)?),
         Task::TestTypes { engine } => test_types(&Unreal::new(None, engine)?),
+        Task::Niagara { target } => niagara(&Unreal::new(target.project, target.engine)?),
     }
 }

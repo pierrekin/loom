@@ -13,15 +13,20 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{anyhow, bail, Result};
 
-use crate::builtins::{self, Lowering, On, ARRAY, MAP, MATH, SYSTEM};
+use crate::builtins::{self, Lowering, ARRAY, MAP, MATH, SYSTEM};
+use crate::nodes;
 use crate::ops::{ComponentField, Document, Enumerator, Local, StructField, NodeKind, Op, Param, PinRef, Scope, VERSION};
-use crate::syntax::{self, Access, BinaryOp, Enum, Expr, Interface, Purity, Struct, ExprKind, File, Item, ParamDecl, Span, Stmt, TypeName, UnaryOp, RESERVED_PREFIX};
-use crate::types::{delegate_name, Declared, Event, Floats, Function, Passing, Slot, Ty, TypeDb, TypeScope, INTERFACE};
+use crate::built::{self, bound_function, event_function, out_local};
+use crate::syntax::{self, Access, BinaryOp, Enum, Expr, Interface, Purity, Struct, ExprKind, File, Item, ParamDecl, Span, Stmt, TypeName, UnaryOp};
+use crate::types::{delegate_name, Declared, DeclaredVar, Event, Floats, Function, Passing, Slot, Ty, TypeDb, TypeScope, Width, DATA_INTERFACE, INTERFACE};
 
 const OBJECT: &str = "/Script/CoreUObject.Object";
 const EVENT_GRAPH: &str = "EventGraph";
 const KEY: &str = "/Script/InputCore.Key";
 const LINEAR_COLOR: &str = "/Script/CoreUObject.LinearColor";
+const ENUM: &str = "/Script/CoreUObject.Enum";
+const TEXT_GENDER: &str = "/Script/Engine.ETextGender";
+const TRANSFORM: &str = "/Script/CoreUObject.Transform";
 const SLATE_COLOR: &str = "/Script/SlateCore.SlateColor";
 /// The name of the output pin that carries a loom function's return value.
 const RETURN_PIN: &str = "ReturnValue";
@@ -44,10 +49,15 @@ struct Value {
 }
 
 struct UserFunction {
-    /// Each input's name, type, and whether it is passed by reference.
+    /// Each input's name, type, and whether it is passed by reference so the function may change
+    /// it. A `const ref` is not, since a call passes it as it passes a value.
     params: Vec<(String, Ty, bool)>,
+    /// The inputs passed by `const ref`.
+    const_refs: HashSet<String>,
     /// A pure node, with no exec pins.
     pure: bool,
+    /// Callable where the Blueprint is only read, and changing none of its variables.
+    constant: bool,
     /// Each input's default as text, which a call that leaves it out gives it.
     defaults: Vec<Option<String>>,
     ret: Option<Ty>,
@@ -67,9 +77,12 @@ struct Program<'a> {
     caller: Option<String>,
     parent: String,
     members: HashMap<String, Ty>,
+    /// The variables declared `readonly var`, which no graph may set.
+    read_only: HashSet<String>,
     functions: HashMap<String, UserFunction>,
-    /// Each event dispatcher's parameters.
-    dispatchers: HashMap<String, Vec<(String, Ty)>>,
+    /// Each event dispatcher's parameters: each one's name, type, and whether it is passed by
+    /// const reference.
+    dispatchers: HashMap<String, Vec<(String, Ty, bool)>>,
     /// The folder of the Blueprint's package, where a type named by its short name is looked for
     /// first.
     folder: String,
@@ -81,6 +94,33 @@ struct Program<'a> {
     /// Each of the Blueprint's functions that is bound to a delegate, with how wide the floats
     /// it takes are, as the first delegate it is bound to passes them.
     narrowed: RefCell<HashMap<String, Narrowed>>,
+    /// What the Blueprint's functions do with their `ref` parameters, gathered as each is lowered
+    /// and checked once all are.
+    refs: RefCell<RefUse>,
+}
+
+/// A function's `ref` parameter, by the function's name and the parameter's.
+type RefParam = (String, String);
+
+/// Which `ref` parameters a function puts values into, and the calls that pass a subclass's
+/// variable to one. Such a call is safe only where the function puts nothing in: a value it puts
+/// in may be of the parameter's own type, which the caller's variable cannot hold.
+#[derive(Default)]
+struct RefUse {
+    /// Put into in its function's own body.
+    written: HashSet<RefParam>,
+    /// One function's parameter passed on to another's, which puts into the first what it puts
+    /// into the second.
+    passed: Vec<(RefParam, RefParam)>,
+    /// Calls that pass a variable of a narrower type than the parameter's.
+    narrower: Vec<Narrower>,
+}
+
+struct Narrower {
+    span: Span,
+    callee: RefParam,
+    arg: Ty,
+    ty: Ty,
 }
 
 /// How wide the floats a function bound to a delegate takes are, and where it was first bound.
@@ -93,11 +133,19 @@ struct Narrowed {
 }
 
 const USER_WIDGET: &str = "/Script/UMG.UserWidget";
+const WIDGET_ANIMATION: &str = "/Script/UMG.WidgetAnimation";
+const MOVIE_SCENE: &str = "/Script/MovieScene.MovieScene";
+const MOVIE_SCENE_TRACK: &str = "/Script/MovieScene.MovieSceneTrack";
+const MOVIE_SCENE_SECTION: &str = "/Script/MovieScene.MovieSceneSection";
+const DATA_TABLE: &str = "/Script/Engine.DataTable";
 const ACTOR: &str = "/Script/Engine.Actor";
 const ACTOR_COMPONENT: &str = "/Script/Engine.ActorComponent";
+const SCENE_COMPONENT: &str = "/Script/Engine.SceneComponent";
+/// The assets the editor keeps a Blueprint in, whose properties the Class Settings panel sets.
+const BLUEPRINT: &str = "/Script/Engine.Blueprint";
+const WIDGET_BLUEPRINT: &str = "/Script/UMGEditor.WidgetBlueprint";
 /// What holds a widget placed on the root canvas.
 const CANVAS_SLOT: &str = "/Script/UMG.CanvasPanelSlot";
-const SUBSYSTEMS: [&str; 2] = ["/Script/Engine.EngineSubsystem", "/Script/EditorSubsystem.EditorSubsystem"];
 const FUNCTION_LIBRARY: &str = "/Script/Engine.BlueprintFunctionLibrary";
 
 /// Why a component or widget of a class is refused: the project allows only Blueprint classes under
@@ -120,6 +168,29 @@ pub fn class_path(file: &File) -> Result<String> {
 }
 
 /// How the types and ops.json name a function's access, when it isn't public.
+/// A type as ops.json spells it, with each float the source declares `float32` made 32-bit, in a
+/// container too, as `array<float32>`.
+fn narrowed(ty: crate::ops::Type, declared: &str) -> crate::ops::Type {
+    use crate::ops::Type;
+    let inner = |prefix: &str| declared.strip_prefix(prefix).and_then(|r| r.strip_suffix('>'));
+    match ty {
+        Type::Float if declared == "float32" => Type::Float32,
+        Type::Array(item) => match inner("array<") {
+            Some(d) => Type::Array(Box::new(narrowed(*item, d))),
+            None => Type::Array(item),
+        },
+        Type::Set(item) => match inner("set<") {
+            Some(d) => Type::Set(Box::new(narrowed(*item, d))),
+            None => Type::Set(item),
+        },
+        Type::Map(key, value) => match inner("map<").and_then(crate::types::split_pair) {
+            Some((k, v)) => Type::Map(Box::new(narrowed(*key, k.trim())), Box::new(narrowed(*value, v.trim()))),
+            None => Type::Map(key, value),
+        },
+        other => other,
+    }
+}
+
 fn access_word(access: Access) -> Option<&'static str> {
     match access {
         Access::Public => None,
@@ -182,7 +253,7 @@ fn interface_functions(i: &Interface, program: &Program) -> Result<Vec<Declared>
         let outputs = program.outputs(&function.params)?;
         let ret = function.ret.as_ref().map(|t| program.ty(t)).transpose()?;
         let defaults = vec![None; params.len()];
-        functions.push(Declared { name: function.name.clone(), params, defaults, ret, outputs, is_static: false, pure: false, access: None });
+        functions.push(Declared { name: function.name.clone(), params, const_refs: Vec::new(), defaults, ret, outputs, is_static: false, pure: false, access: None });
     }
     Ok(functions)
 }
@@ -196,12 +267,14 @@ fn type_source_program<'a>(db: &'a TypeDb, path: &str) -> Program<'a> {
         caller: None,
         parent: String::new(),
         members: HashMap::new(),
+        read_only: HashSet::new(),
         functions: HashMap::new(),
         dispatchers: HashMap::new(),
         folder: path.rsplit_once('/').map_or(String::new(), |(folder, _)| folder.to_string()),
         uses: Vec::new(),
         interfaces: Vec::new(),
         narrowed: RefCell::default(),
+        refs: RefCell::default(),
     }
 }
 
@@ -319,7 +392,7 @@ impl std::error::Error for DeclareError {}
 /// Declares one source's members, once every source's class is declared.
 fn declare_members(file: &File, db: &mut TypeDb) -> Result<()> {
     let parent = parent_of(file, db)?;
-    let program = Program { db, editor: file.editor, class: None, caller: None, parent: parent.clone(), members: HashMap::new(), functions: HashMap::new(), dispatchers: HashMap::new(), folder: folder_of(file), uses: file.uses(), interfaces: Vec::new(), narrowed: RefCell::default() };
+    let program = Program { db, editor: file.editor, class: None, caller: None, parent: parent.clone(), members: HashMap::new(), read_only: HashSet::new(), functions: HashMap::new(), dispatchers: HashMap::new(), folder: folder_of(file), uses: file.uses(), interfaces: Vec::new(), narrowed: RefCell::default(), refs: RefCell::default() };
     let mut properties = Vec::new();
     let mut functions = Vec::new();
     let mut dispatchers = Vec::new();
@@ -330,19 +403,25 @@ fn declare_members(file: &File, db: &mut TypeDb) -> Result<()> {
                 let path = program.implemented(interface, *span, &interfaces)?;
                 interfaces.push(path);
             }
-            Item::Var { name, ty, private, .. } => properties.push((name.clone(), program.ty(ty)?, *private)),
+            Item::Var { name, ty, private, spawn, read_only, .. } => {
+                properties.push(DeclaredVar { name: name.clone(), ty: program.ty(ty)?, private: *private, spawn: *spawn, read_only: *read_only })
+            }
             Item::Widget { name, class, .. } | Item::Component { name, class, .. } => {
-                properties.push((name.clone(), program.ty(class)?, false))
+                properties.push(DeclaredVar { name: name.clone(), ty: program.ty(class)?, private: false, spawn: false, read_only: false })
+            }
+            // The widget compiler makes a variable of each animation, by its name.
+            Item::Animation { name, .. } => {
+                properties.push(DeclaredVar { name: name.clone(), ty: Ty::Object(WIDGET_ANIMATION.into()), private: false, spawn: false, read_only: false })
             }
             Item::Dispatcher { name, params, .. } => {
-                let params = program.params(params)?.into_iter().map(|(n, t, _)| (n, t)).collect();
-                dispatchers.push((name.clone(), params));
+                dispatchers.push((name.clone(), program.dispatcher_params(params)?));
             }
             Item::Event { name, params, .. } => functions.push(Declared {
                 name: name.clone(),
                 pure: false,
                 access: None,
                 defaults: vec![None; params.len()],
+                const_refs: params.iter().filter(|p| p.constant).map(|p| p.name.clone()).collect(),
                 params: program.params(params)?,
                 ret: None,
                 outputs: Vec::new(),
@@ -350,6 +429,7 @@ fn declare_members(file: &File, db: &mut TypeDb) -> Result<()> {
             }),
             Item::Fn { name, params, ret, access, pure, .. } => functions.push(Declared {
                 name: name.clone(),
+                const_refs: params.iter().filter(|p| p.constant).map(|p| p.name.clone()).collect(),
                 pure: *pure != Purity::Impure,
                 access: access_word(*access),
                 defaults: program.defaults(params)?,
@@ -358,7 +438,7 @@ fn declare_members(file: &File, db: &mut TypeDb) -> Result<()> {
                 outputs: program.outputs(params)?,
                 is_static: db.is_subclass(&parent, FUNCTION_LIBRARY),
             }),
-            Item::On { .. } | Item::Category { .. } | Item::Default { .. } | Item::Use { .. } => {}
+            Item::On { .. } | Item::Category { .. } | Item::Default { .. } | Item::Setting { .. } | Item::Use { .. } | Item::Canvas { .. } => {}
         }
     }
     db.add_class(&class_path(file)?, &parent, &properties, &functions, &dispatchers, &interfaces);
@@ -382,14 +462,14 @@ pub fn lower_interface(i: &Interface, source: &str, db: &TypeDb) -> Result<Docum
         bail!("{}: {} has no functions; an interface declares at least one", i.span, i.name);
     }
     let functions = interface_functions(i, &type_source_program(db, &i.path))?;
-    let mut ops = vec![Op::Blueprint { path: i.path.clone(), parent: INTERFACE.to_string(), source: Some(source.to_string()), widget: false, canvas: None }];
+    let mut ops = vec![Op::Blueprint { path: i.path.clone(), parent: INTERFACE.to_string(), source: Some(source.to_string()), widget: false, canvas: None, drawn: false }];
     for (function, signature) in functions.iter().zip(&i.functions) {
         ops.push(Op::Function {
             name: function.name.clone(),
             params: function
                 .params
                 .iter()
-                .map(|(n, t, by_ref)| Ok(Param { name: n.clone(), ty: t.op_type()?, by_ref: *by_ref, default: None }))
+                .map(|(n, t, by_ref)| Ok(Param { name: n.clone(), ty: t.op_type()?, by_ref: *by_ref, constant: false, default: None }))
                 .collect::<Result<_>>()?,
             // The return value's pin first, then a pin per `out` parameter, as a function's are.
             returns: function
@@ -397,13 +477,14 @@ pub fn lower_interface(i: &Interface, source: &str, db: &TypeDb) -> Result<Docum
                 .iter()
                 .map(|t| (RETURN_PIN, t))
                 .chain(function.outputs.iter().map(|(n, t)| (n.as_str(), t)))
-                .map(|(n, t)| Ok(Param { name: n.to_string(), ty: t.op_type()?, by_ref: false, default: None }))
+                .map(|(n, t)| Ok(Param { name: n.to_string(), ty: t.op_type()?, by_ref: false, constant: false, default: None }))
                 .collect::<Result<_>>()?,
             locals: Vec::new(),
             description: signature.doc.clone(),
             category: None,
             overrides: None,
             pure: false,
+            constant: false,
             access: None,
         });
     }
@@ -467,8 +548,23 @@ pub fn lower_enum(e: &Enum, source: &str) -> Result<Document> {
     let values = e
         .values
         .iter()
-        .map(|v| Enumerator { name: v.name.clone(), label: v.label.clone(), description: v.doc.clone() })
-        .collect();
+        .map(|v| {
+            // The label is a text, as the engine holds a display name, written as it writes one:
+            // localized with its key, or one no language translates.
+            let label = v.label.as_ref().map(|label| {
+                let call = |name: &str, args: Vec<String>| Expr {
+                    kind: ExprKind::Call(name.into(), args.into_iter().map(|a| Expr { kind: ExprKind::Str(a), span: v.span }).collect(), false),
+                    span: v.span,
+                };
+                let text = match &v.localized {
+                    Some((namespace, key)) => call("nsloctext", vec![namespace.clone(), key.clone(), label.clone()]),
+                    None => Expr { kind: ExprKind::Str(label.clone()), span: v.span },
+                };
+                text_form(&text).expect("a text written out")
+            });
+            Ok(Enumerator { name: v.name.clone(), label: label.transpose()?, description: v.doc.clone() })
+        })
+        .collect::<Result<_>>()?;
     Ok(Document {
         version: VERSION,
         ops: vec![Op::Enum { path: e.path.clone(), source: Some(source.to_string()), values, description: e.doc.clone() }, Op::Save],
@@ -490,9 +586,9 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
     let own = class_path(file)?;
     let caller = if db.class_in(&own, file.editor, &TypeScope { folder: &folder_of(file), uses: &file.uses() }).ok().flatten().is_some() { own } else { parent.clone() };
     let class = (!library).then(|| caller.clone());
-    let mut program = Program { db, editor: file.editor, class, caller: Some(caller), parent: parent.clone(), members: HashMap::new(), functions: HashMap::new(), dispatchers: HashMap::new(), folder: folder_of(file), uses: file.uses(), interfaces: Vec::new(), narrowed: RefCell::default() };
-    let canvas = widget.then(|| format!("{RESERVED_PREFIX}Canvas"));
-    let mut ops = vec![Op::Blueprint { path: file.path.clone(), parent, source: Some(source.to_string()), widget, canvas }];
+    let mut program = Program { db, editor: file.editor, class, caller: Some(caller), parent: parent.clone(), members: HashMap::new(), read_only: HashSet::new(), functions: HashMap::new(), dispatchers: HashMap::new(), folder: folder_of(file), uses: file.uses(), interfaces: Vec::new(), narrowed: RefCell::default(), refs: RefCell::default() };
+    let canvas = widget.then(built::canvas);
+    let mut ops = vec![Op::Blueprint { path: file.path.clone(), parent, source: Some(source.to_string()), widget, canvas, drawn: false }];
 
     // The interfaces first, since no member may take the name of one of their functions.
     for item in &file.items {
@@ -504,6 +600,21 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
     }
     program.interfaces.extend(db.interfaces_of(&program.parent));
 
+    // The Blueprint asset's own settings, which the compile copies into the class it makes.
+    let mut set = HashSet::new();
+    for item in &file.items {
+        if let Item::Setting { name, value, span } = item {
+            if !set.insert(name.as_str()) {
+                bail!("{span}: {name} is set twice");
+            }
+            let asset = if widget { WIDGET_BLUEPRINT } else { BLUEPRINT };
+            let Some(property) = db.editable_property(asset, name) else {
+                bail!("{span}: a {} has no setting {name}", short(asset));
+            };
+            ops.push(Op::Setting { name: name.clone(), value: literal(value, &property.ty, &program)? });
+        }
+    }
+
     let mut category = None;
     for item in &file.items {
         if let Item::Category { name, span } = item {
@@ -514,8 +625,9 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
     }
 
     // Components first, so a handler can name one declared after it.
+    let mut components = HashSet::new();
     for item in &file.items {
-        if let Item::Component { name, class, fields, span } = item {
+        if let Item::Component { name, class, fields, parent, span } = item {
             if !db.is_subclass(&program.parent, ACTOR) {
                 bail!("{span}: only an actor's Blueprint has components");
             }
@@ -531,25 +643,56 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                 bail!("{span}: {name} is declared twice");
             }
             program.inherited(name, *span)?;
-            let mut defaults = Vec::new();
-            for (field, value) in fields {
-                let Some(property) = db.editable_property(&class, field) else {
-                    bail!("{}: {} has no {field}", value.span, short(&class));
+            // What it hangs under: a scene component of this Blueprint's declared before it, or one
+            // it inherits, since only a scene component has a place to hang one under.
+            if let Some(parent) = parent {
+                let own = program.members.get(parent).filter(|_| components.contains(parent.as_str())).cloned();
+                let inherited = || (!program.members.contains_key(parent)).then(|| db.editable_property(&program.parent, parent).map(|p| p.ty)).flatten();
+                let Some(Ty::Object(held)) = own.or_else(inherited) else {
+                    bail!("{span}: {name} hangs under {parent}, which is not a component declared before it or one the Blueprint inherits");
                 };
-                defaults.push(ComponentField { name: field.clone(), value: literal(value, &property.ty, &program)? });
+                let held = &held;
+                if !db.is_subclass(held, SCENE_COMPONENT) {
+                    bail!("{span}: {name} hangs under {parent}, which is not a scene component");
+                }
+                if !db.is_subclass(&class, SCENE_COMPONENT) {
+                    bail!("{span}: {name} is not a scene component, so it hangs under nothing");
+                }
             }
-            ops.push(Op::Component { name: name.clone(), class: class.clone(), fields: defaults });
+            let defaults = template_fields(&class, fields, &program)?;
+            ops.push(Op::Component { name: name.clone(), class: class.clone(), fields: defaults, parent: parent.clone() });
+            components.insert(name.as_str());
             program.members.insert(name.clone(), ty);
         }
     }
 
     // Declarations first, so any body can use any variable or function.
     let mut overrides = HashMap::new();
+    // Each handler of an event node, by the function it is built into, numbered by node in the
+    // order the source writes them.
+    let mut node_handlers: HashMap<String, NodeHandler> = HashMap::new();
+    let mut node_counts: HashMap<String, usize> = HashMap::new();
     // Each widget's class by name, for its children to find the slot it gives them.
     let mut widget_classes: HashMap<String, String> = HashMap::new();
+    // The animations, which go after every widget, since each animates widgets of the tree.
+    let mut animations = Vec::new();
+    // Each widget's bound fields, made once every function is declared, since most bind to one.
+    let mut widget_binds = Vec::new();
     for item in &file.items {
         match item {
-            Item::Category { .. } | Item::Component { .. } | Item::Default { .. } | Item::Implements { .. } => {}
+            Item::Category { .. } | Item::Component { .. } | Item::Default { .. } | Item::Setting { .. } | Item::Implements { .. } => {}
+            Item::Canvas { span } => {
+                if !widget {
+                    bail!("{span}: only a widget Blueprint, whose parent is a UserWidget, has a canvas");
+                }
+                if file.items.iter().filter(|i| matches!(i, Item::Canvas { .. })).count() > 1 {
+                    bail!("{span}: the tree has one root canvas, and canvas is given twice");
+                }
+                if let Some(Item::Widget { name, .. }) = file.items.iter().find(|i| matches!(i, Item::Widget { parent: None, place: None, .. })) {
+                    bail!("{span}: the tree's root is its canvas, so {name}, with no place, cannot be the root too; place it with `at x y size w h`");
+                }
+                ops.push(Op::Canvas);
+            }
             // A used folder with nothing in it is a mistake, such as a version that isn't there.
             // It's noted as missing, so whatever loads the types can load what's under it.
             Item::Use { folder, span } => {
@@ -558,10 +701,16 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                     bail!("{span}: nothing a source can use is under {folder}: no Blueprint, struct or enum");
                 }
             }
-            Item::Var { name, ty, default, editable, private, doc, span } => {
+            Item::Var { name, ty, default, editable, spawn, read_only, transient, private, doc, span } => {
                 if library {
                     bail!("{span}: a function library has no variables");
                 }
+                // The compiler warns of an exposed variable each instance cannot set, which a
+                // build takes as failing.
+                if *spawn && !*editable {
+                    bail!("{span}: {name} is given at spawn, so each instance must be able to set it: editable spawn var {name}");
+                }
+                let declared = ty;
                 let ty = program.ty(ty)?;
                 if let Ty::Delegate(_) = ty {
                     bail!("{span}: {name} cannot be a {ty}, since Blueprint has no delegate variables; take one as a function's parameter and pass it on");
@@ -573,14 +722,20 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                 let default = default.as_ref().map(|e| literal(e, &ty, &program)).transpose()?;
                 ops.push(Op::Variable {
                     name: name.clone(),
-                    ty: ty.op_type()?,
+                    ty: narrowed(ty.op_type()?, &declared.name),
                     default,
                     editable: *editable,
+                    expose_on_spawn: *spawn,
+                    read_only: *read_only,
+                    transient: *transient,
                     private: *private,
                     description: doc.clone(),
                     category: category.clone(),
                 });
                 program.members.insert(name.clone(), ty);
+                if *read_only {
+                    program.read_only.insert(name.clone());
+                }
             }
             Item::Dispatcher { name, params, doc, span } => {
                 if library {
@@ -590,19 +745,50 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                     bail!("{span}: {name} is declared twice");
                 }
                 program.inherited(name, *span)?;
-                let params: Vec<(String, Ty)> = program.params(params)?.into_iter().map(|(n, t, _)| (n, t)).collect();
+                let params = program.dispatcher_params(params)?;
                 ops.push(Op::Dispatcher {
                     name: name.clone(),
                     params: params
                         .iter()
-                        .map(|(n, t)| Ok(Param { name: n.clone(), ty: t.op_type()?, by_ref: false, default: None }))
+                        .map(|(n, t, constant)| Ok(Param { name: n.clone(), ty: t.op_type()?, by_ref: *constant, constant: *constant, default: None }))
                         .collect::<Result<_>>()?,
                     description: doc.clone(),
                     category: category.clone(),
                 });
                 program.dispatchers.insert(name.clone(), params);
             }
-            Item::Widget { name, class, fields, slot, place, parent, span } => {
+            Item::Animation { name, fields, tracks, span } => {
+                if !widget {
+                    bail!("{span}: only a widget Blueprint, whose parent is a UserWidget, has animations");
+                }
+                if program.members.contains_key(name) || program.functions.contains_key(name) || program.dispatchers.contains_key(name) {
+                    bail!("{span}: {name} is declared twice");
+                }
+                program.inherited(name, *span)?;
+                let widgets: HashSet<&str> = file.items.iter().filter_map(|i| match i { Item::Widget { name, .. } => Some(name.as_str()), _ => None }).collect();
+                let typed = |class: &TypeName, base: &str, what: &str| -> Result<String> {
+                    match program.ty(class)? {
+                        Ty::Object(path) if db.is_subclass(&path, base) => Ok(path),
+                        _ => bail!("{}: {} is not {what}", class.span, class.name),
+                    }
+                };
+                let mut made = Vec::new();
+                for t in tracks {
+                    if !widgets.contains(t.widget.as_str()) {
+                        bail!("{}: animation {name} has a track of {}, which is no widget of the tree", t.span, t.widget);
+                    }
+                    let class = typed(&t.class, MOVIE_SCENE_TRACK, "a movie scene's track")?;
+                    let mut sections = Vec::new();
+                    for section in &t.sections {
+                        let section_class = typed(&section.class, MOVIE_SCENE_SECTION, "a track's section")?;
+                        sections.push(crate::ops::AnimationSection { fields: template_fields(&section_class, &section.fields, &program)?, class: section_class });
+                    }
+                    made.push(crate::ops::AnimationTrack { widget: t.widget.clone(), fields: template_fields(&class, &t.fields, &program)?, class, sections });
+                }
+                animations.push(Op::Animation { name: name.clone(), fields: template_fields(MOVIE_SCENE, fields, &program)?, tracks: made });
+                program.members.insert(name.clone(), Ty::Object(WIDGET_ANIMATION.into()));
+            }
+            Item::Widget { name, class, fields, slot, binds, place, parent, named_slot, span } => {
                 if !widget {
                     bail!("{span}: only a widget Blueprint, whose parent is a UserWidget, has widgets");
                 }
@@ -615,17 +801,33 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                     bail!("{span}: {name} is declared twice");
                 }
                 program.inherited(name, *span)?;
-                // What holds the widget: its parent's slot, the root canvas's, or nothing for the root.
+                // What holds the widget: its parent's slot, the root canvas's, or nothing for the root
+                // or a widget in a user widget's named slot, which no slot object holds.
                 let slot_class = match (parent, place) {
                     (Some(parent), Some(_)) => {
                         bail!("{span}: {name} is inside {parent}, so it has no place on the root canvas; its slot places it")
+                    }
+                    (Some(parent), None) if named_slot.is_some() => {
+                        let slot_name = named_slot.as_deref().expect("matched by the guard");
+                        let parent_class = widget_classes[parent].clone();
+                        if !db.is_subclass(&parent_class, USER_WIDGET) {
+                            bail!("{span}: {parent} is a {}, which is not a user widget, so it has no named slot {slot_name}", short(&parent_class));
+                        }
+                        let filling = file.items.iter().filter(|i| matches!(i, Item::Widget { parent: Some(p), named_slot: Some(n), .. } if p == parent && n == slot_name)).count();
+                        if filling > 1 {
+                            bail!("{span}: {parent}'s named slot {slot_name} holds one widget, and it is given {filling}");
+                        }
+                        if let Some((_, value)) = slot.first() {
+                            bail!("{}: {name} is in {parent}'s named slot {slot_name}, which no slot object holds, so it has no slot fields", value.span);
+                        }
+                        None
                     }
                     (Some(parent), None) => {
                         let parent_class = widget_classes[parent].clone();
                         let Some((slot_class, one_child)) = db.panel(&parent_class) else {
                             bail!("{span}: {parent} is a {}, which holds no widgets", short(&parent_class));
                         };
-                        let siblings = file.items.iter().filter(|i| matches!(i, Item::Widget { parent: Some(p), .. } if p == parent)).count();
+                        let siblings = file.items.iter().filter(|i| matches!(i, Item::Widget { parent: Some(p), named_slot: None, .. } if p == parent)).count();
                         if one_child && siblings > 1 {
                             bail!("{span}: {parent} is a {}, which holds one widget, and it is given {siblings}", short(&parent_class));
                         }
@@ -640,42 +842,52 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                         None
                     }
                 };
-                let mut defaults = Vec::new();
-                for (field, value) in fields {
-                    let Some(property) = db.editable_property(class, field) else {
-                        bail!("{}: {} has no {field}", value.span, short(class));
+                for bind in binds {
+                    // A field the Details panel can bind has a delegate beside it that the binding
+                    // sets. An event it can bind, such as a Border's OnMouseButtonDownEvent, is a
+                    // delegate itself, which the binding sets to a function with its signature.
+                    let delegate = format!("{}Delegate", bind.field);
+                    let event = if db.editable_property(class, &delegate).is_some_and(|p| matches!(p.ty, Ty::Delegate(_))) {
+                        None
+                    } else if let Some(Ty::Delegate(signature)) = db.editable_property(class, &bind.field).map(|p| p.ty) {
+                        Some(signature)
+                    } else {
+                        bail!("{}: {} has no field {} that can be bound", bind.span, short(class), bind.field);
                     };
-                    defaults.push(ComponentField { name: field.clone(), value: literal(value, &property.ty, &program)? });
+                    if binds.iter().filter(|b| b.field == bind.field).count() > 1 {
+                        bail!("{}: {name} binds {} twice", bind.span, bind.field);
+                    }
+                    widget_binds.push((name.clone(), bind.clone(), event));
                 }
-                let mut slot_defaults = Vec::new();
-                for (field, value) in slot {
-                    let Some(slot_class) = &slot_class else {
-                        bail!("{}: {name} is the tree's root, which no slot holds", value.span);
-                    };
-                    let Some(property) = db.editable_property(slot_class, field) else {
-                        bail!("{}: {} has no {field}", value.span, short(slot_class));
-                    };
-                    slot_defaults.push(ComponentField { name: field.clone(), value: literal(value, &property.ty, &program)? });
-                }
+                let defaults = template_fields(class, fields, &program)?;
+                let slot_defaults = match (&slot_class, slot.first()) {
+                    (None, _) if named_slot.is_some() => Vec::new(),
+                    (None, Some((_, value))) => bail!("{}: {name} is the tree's root, which no slot holds", value.span),
+                    (None, None) => Vec::new(),
+                    (Some(slot_class), _) => template_fields(slot_class, slot, &program)?,
+                };
                 ops.push(Op::Widget {
                     name: name.clone(),
                     class: class.clone(),
                     fields: defaults,
                     parent: parent.clone(),
+                    named_slot: named_slot.clone(),
                     place: *place,
                     slot: slot_defaults,
                 });
                 widget_classes.insert(name.clone(), class.clone());
                 program.members.insert(name.clone(), ty);
             }
-            Item::Fn { name, params, ret, span, pure, .. } => {
+            Item::Fn { name, params, ret, span, pure, constant, .. } => {
                 let pure = *pure != Purity::Impure;
+                let constant = *constant;
                 let mut seen = HashSet::new();
                 if let Some(p) = params.iter().find(|p| !seen.insert(&p.name)) {
                     bail!("{span}: {name} has two parameters called {}", p.name);
                 }
                 let defaults = program.defaults(params)?;
                 let outputs = program.outputs(params)?;
+                let const_refs = params.iter().filter(|p| p.constant).map(|p| p.name.clone()).collect();
                 let params = program.params(params)?;
                 let ret = ret.as_ref().map(|t| program.ty(t)).transpose()?;
                 if ret.is_some() && outputs.iter().any(|(n, _)| n == RETURN_PIN) {
@@ -685,7 +897,7 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                     bail!("{span}: {name} is declared twice");
                 }
                 program.inherited(name, *span)?;
-                program.functions.insert(name.clone(), UserFunction { params, pure, defaults, ret, outputs });
+                program.functions.insert(name.clone(), UserFunction { params, const_refs, pure, constant, defaults, ret, outputs });
             }
             Item::Event { name, params, span, .. } => {
                 if library {
@@ -695,12 +907,27 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                     bail!("{span}: {name} is declared twice");
                 }
                 program.inherited(name, *span)?;
+                let const_refs = params.iter().filter(|p| p.constant).map(|p| p.name.clone()).collect();
                 let params = program.params(params)?;
                 let defaults = vec![None; params.len()];
-                program.functions.insert(name.clone(), UserFunction { params, pure: false, defaults, ret: None, outputs: Vec::new() });
+                program.functions.insert(name.clone(), UserFunction { params, const_refs, pure: false, constant: false, defaults, ret: None, outputs: Vec::new() });
+            }
+            Item::On { node: Some(node), event, params, ret, span, .. } => {
+                if library {
+                    bail!("{span}: a function library has no events");
+                }
+                let count = node_counts.entry(event.clone()).or_default();
+                let function = built::node_function(event, *count);
+                *count += 1;
+                let (handler, typed) = node_handler(&program, event, node, params, ret.as_ref(), function.clone(), *span)?;
+                let defaults = vec![None; typed.len()];
+                program.functions.insert(function.clone(), UserFunction { params: typed, const_refs: HashSet::new(), pure: false, constant: false, defaults, ret: None, outputs: Vec::new() });
+                node_handlers.insert(function, handler);
             }
             Item::On { component: Some(component), event, params, ret, span, .. } => {
-                let Some(Ty::Object(class)) = program.members.get(component).cloned() else {
+                // One of its own, or one it inherits, whose dispatchers the Details panel lists for
+                // an inherited component too.
+                let Some(Ty::Object(class)) = program.component_held(component) else {
                     bail!("{span}: {component} is not a component of this Blueprint");
                 };
                 let Some(declared) = db.dispatcher(&class, event).map_err(|e| anyhow!("{span}: {e}"))? else {
@@ -726,16 +953,13 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                 }
                 let name = bound_function(component, event);
                 let defaults = vec![None; typed.len()];
-                if program.functions.insert(name, UserFunction { params: typed, pure: false, defaults, ret: None, outputs: Vec::new() }).is_some() {
+                if program.functions.insert(name, UserFunction { params: typed, const_refs: HashSet::new(), pure: false, constant: false, defaults, ret: None, outputs: Vec::new() }).is_some() {
                     bail!("{span}: there are two handlers for {component}.{event}");
                 }
             }
             Item::On { event, params, ret, span, .. } => {
                 if library {
                     bail!("{span}: a function library has no events");
-                }
-                if let Some(p) = params.iter().find(|p| p.by_ref) {
-                    bail!("{span}: an event's parameters are values, so {} cannot be ref", p.name);
                 }
                 let declared = program.event(event).map_err(|e| anyhow!("{span}: {e}"))?;
                 // An interface's function may give back outputs, which the handler sets by their
@@ -770,7 +994,16 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                     if !db.assignable(event_ty, &ty) {
                         bail!("{span}: {event}'s {event_param} is {event_ty}, not {ty}");
                     }
-                    typed.push((param.name.clone(), ty, false));
+                    // A parameter the event passes by reference is the caller's own, and is marked
+                    // so, as the one it overrides is; any other is a value.
+                    let by_ref = declared.refs.contains(event_param);
+                    if by_ref && !param.by_ref {
+                        bail!("{span}: {event} passes {event_param} by reference; write `{}: ref {ty}`", param.name);
+                    }
+                    if !by_ref && param.by_ref {
+                        bail!("{span}: {event} passes {event_param} as a value, so {} cannot be ref", param.name);
+                    }
+                    typed.push((param.name.clone(), ty, by_ref));
                 }
                 let ret = match (ret, &declared.ret) {
                     (None, None) => None,
@@ -794,12 +1027,14 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                     event_function(event)
                 };
                 let defaults = vec![None; typed.len()];
-                if program.functions.insert(name, UserFunction { params: typed, pure: false, defaults, ret, outputs }).is_some() {
+                if program.functions.insert(name, UserFunction { params: typed, const_refs: HashSet::new(), pure: false, constant: declared.constant, defaults, ret, outputs }).is_some() {
                     bail!("{span}: there are two handlers for {event}");
                 }
             }
         }
     }
+
+    ops.extend(animations);
 
     // Each body is lowered on its own, since a function's locals are declared with it but only
     // known once its body has been read. Every function is declared before any body, so that a
@@ -808,6 +1043,8 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
     let mut bodies = Vec::new();
     let mut events = Vec::new();
     let mut bound = Vec::new();
+    let mut handled_nodes = Vec::new();
+    node_counts.clear();
     for item in &file.items {
         let (name, body, description, handler, access, purity) = match item {
             Item::Fn { name, body, doc, access, pure, .. } => (name.clone(), body, doc.clone(), None, *access, *pure),
@@ -818,6 +1055,13 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                 bodies.extend(nodes);
                 continue;
             }
+            Item::On { node: Some(_), event, body, .. } => {
+                let count = node_counts.entry(event.clone()).or_default();
+                let function = built::node_function(event, *count);
+                *count += 1;
+                let handler = Handler::Node(node_handlers[&function].clone());
+                (function, body, None, Some(handler), Access::Public, Purity::Impure)
+            }
             Item::On { component: Some(component), event, body, .. } => {
                 let handler = Handler::Bound(component.clone(), event.clone());
                 (bound_function(component, event), body, None, Some(handler), Access::Public, Purity::Impure)
@@ -827,13 +1071,16 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                 (event_function(event), body, None, Some(Handler::Event(event.clone())), Access::Public, Purity::Impure)
             }
             Item::Var { .. }
+            | Item::Animation { .. }
             | Item::Widget { .. }
             | Item::Category { .. }
             | Item::Use { .. }
             | Item::Implements { .. }
             | Item::Dispatcher { .. }
             | Item::Component { .. }
-            | Item::Default { .. } => continue,
+            | Item::Default { .. }
+            | Item::Setting { .. }
+            | Item::Canvas { .. } => continue,
         };
         let function = &program.functions[&name];
         let mut graph = match overrides.get(&name) {
@@ -854,6 +1101,7 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
         };
         graph.handler = handler.is_some();
         graph.checks_effects = purity == Purity::Pure;
+        graph.read_only = function.constant;
         graph.declare_outputs(&function.outputs);
         let lowered = graph.function_body(body);
         if let (Err(_), true, Some(handler)) = (&lowered, graph.waits, &handler) {
@@ -866,6 +1114,7 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
         match handler {
             Some(Handler::Event(event)) => events.push(event),
             Some(Handler::Bound(component, dispatcher)) => bound.push((component, dispatcher)),
+            Some(Handler::Node(node)) => handled_nodes.push(node),
             Some(Handler::Custom(_)) => unreachable!("a custom event is lowered into the event graph above"),
             None => {}
         }
@@ -875,7 +1124,10 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                 .params
                 .iter()
                 .zip(&function.defaults)
-                .map(|((n, t, by_ref), default)| Ok(Param { name: n.clone(), ty: t.op_type()?, by_ref: *by_ref, default: default.clone() }))
+                .map(|((n, t, by_ref), default)| {
+                    let constant = function.const_refs.contains(n);
+                    Ok(Param { name: n.clone(), ty: t.op_type()?, by_ref: *by_ref || constant, constant, default: default.clone() })
+                })
                 .collect::<Result<_>>()?,
             // The return value's pin first, then a pin per `out` parameter, in the order declared.
             returns: function
@@ -883,15 +1135,31 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
                 .iter()
                 .map(|t| (RETURN_PIN, t))
                 .chain(function.outputs.iter().map(|(n, t)| (n.as_str(), t)))
-                .map(|(n, t)| Ok(Param { name: n.to_string(), ty: t.op_type()?, by_ref: false, default: None }))
+                .map(|(n, t)| Ok(Param { name: n.to_string(), ty: t.op_type()?, by_ref: false, constant: false, default: None }))
                 .collect::<Result<_>>()?,
             locals: graph.locals_declared()?,
             description,
             category: category.clone(),
             overrides: overrides.get(&name).map(|(owner, _)| owner.clone()),
             pure: purity != Purity::Impure,
+            // An override is const as the function it overrides is, which gives it its signature.
+            constant: function.constant && !overrides.contains_key(&name),
             access: access_word(access).map(String::from),
         });
+        // A parameter or return value the source declares `float32` is a 32-bit float.
+        // So is one of a handler built into a function of its own, as an override is.
+        let declared = match item {
+            Item::Fn { params, ret, .. } | Item::On { params, ret, .. } => Some((params, ret)),
+            _ => None,
+        };
+        if let (Some((params, ret)), Some(Op::Function { params: made, returns, .. })) = (declared, declarations.last_mut()) {
+            for p in made.iter_mut().chain(returns.iter_mut()) {
+                let source = if p.name == RETURN_PIN { ret.as_ref() } else { params.iter().find(|d| d.name == p.name).map(|d| &d.ty) };
+                if let Some(source) = source {
+                    p.ty = narrowed(p.ty.clone(), &source.name);
+                }
+            }
+        }
         bodies.extend(graph.ops);
     }
     // A function bound to an engine delegate that passes 32-bit floats takes them as 32-bit
@@ -907,20 +1175,60 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
         }
     }
     ops.extend(declarations);
-    ops.extend(bodies);
+    // A person places a custom event before a call of it, whose pins come from the event, so
+    // each custom event's node comes before every graph's other nodes, whichever calls it.
+    let (events_first, rest): (Vec<Op>, Vec<Op>) = bodies.into_iter().partition(|op| matches!(op, Op::Node { kind: NodeKind::CustomEvent { .. }, .. }));
+    ops.extend(events_first);
+    ops.extend(rest);
 
     let mut graph = Graph::new(EVENT_GRAPH, &program, HashMap::new(), None);
-    let handlers = events.into_iter().map(Handler::Event).chain(bound.into_iter().map(|(c, d)| Handler::Bound(c, d)));
+    let handlers = events
+        .into_iter()
+        .map(Handler::Event)
+        .chain(bound.into_iter().map(|(c, d)| Handler::Bound(c, d)))
+        .chain(handled_nodes.into_iter().map(Handler::Node));
     for handler in handlers {
         let (node, pins) = handler.node(&mut graph)?;
         let name = handler.function();
-        let call = graph.node("call", NodeKind::Call { function: format!("self:{name}") });
-        graph.link(pin(&node, "then"), pin(&call, "execute"));
+        let call = graph.node("call", nodes::CALL.handled(NodeKind::Call { function: format!("self:{name}") }));
+        graph.link(pin(&node, handler.runs_on()), pin(&call, "execute"));
         for (event_param, (param, _, _)) in pins.iter().zip(&program.functions[&name].params) {
             graph.link(pin(&node, event_param), pin(&call, param));
         }
     }
     ops.extend(graph.ops);
+    program.check_refs()?;
+
+    for (widget, bind, event) in widget_binds {
+        let first = &bind.path[0];
+        if let Some(signature) = event {
+            let Some(function) = program.functions.get(first).filter(|_| bind.path.len() == 1) else {
+                bail!("{}: {widget}'s {} is an event, so it binds to a function of this Blueprint, named by itself", bind.span, bind.field);
+            };
+            let signature = program.db.signature(&signature).map_err(|err| anyhow!("{}: {err}", bind.span))?;
+            // A const ref is passed by reference, as the event's signature passes one.
+            let mut shape: Vec<Slot> = function
+                .params
+                .iter()
+                .map(|(n, t, by_ref)| Slot { name: n.clone(), ty: t.clone(), passing: Passing::of_blueprint(t, *by_ref || function.const_refs.contains(n)), floats: Floats::Double })
+                .collect();
+            shape.extend(function.outputs.iter().map(|(n, t)| Slot { name: n.clone(), ty: t.clone(), passing: Passing::Out, floats: Floats::Double }));
+            shape.extend(function.ret.iter().map(|t| Slot { name: RETURN_PIN.to_string(), ty: t.clone(), passing: Passing::Return, floats: Floats::Double }));
+            if !same_shape(&shape, &signature, false) {
+                bail!("{}: {first} is {}, and a function bound to {} must be {}", bind.span, describe(&shape), bind.field, describe(&signature));
+            }
+        } else if let Some(function) = program.functions.get(first) {
+            if bind.path.len() > 1 {
+                bail!("{}: {first} is a function, so a binding ends with it", bind.span);
+            }
+            if !function.pure || !function.params.is_empty() || function.ret.is_none() || !function.outputs.is_empty() {
+                bail!("{}: {widget} binds {} to {first}, which must be a pure function that takes nothing and returns one value: pure fn {first}() -> T", bind.span, bind.field);
+            }
+        } else if !program.members.contains_key(first) {
+            bail!("{}: {first} is neither a function nor a variable of this Blueprint", bind.span);
+        }
+        ops.push(Op::WidgetBinding { widget, field: bind.field, path: bind.path });
+    }
 
     ops.push(Op::Compile);
     // The class defaults, on the class the compile made, as the Class Defaults panel sets them.
@@ -940,6 +1248,37 @@ pub fn lower(file: &File, source: &str, db: &TypeDb) -> Result<Document> {
 }
 
 impl Program<'_> {
+    /// The type of a member a dispatcher's handler names: one of the Blueprint's own, or one it
+    /// inherits from its parent.
+    fn component_held(&self, name: &str) -> Option<Ty> {
+        self.members.get(name).cloned().or_else(|| self.db.editable_property(&self.parent, name).map(|p| p.ty))
+    }
+
+    /// Fails where a call passes a subclass's variable to a `ref` parameter its function puts
+    /// values into, there or in a function it passes the parameter on to.
+    fn check_refs(&self) -> Result<()> {
+        let refs = self.refs.borrow();
+        let mut written = refs.written.clone();
+        loop {
+            let before = written.len();
+            for (from, to) in &refs.passed {
+                if written.contains(to) {
+                    written.insert(from.clone());
+                }
+            }
+            if written.len() == before {
+                break;
+            }
+        }
+        for n in &refs.narrower {
+            let (function, param) = &n.callee;
+            if written.contains(&n.callee) {
+                bail!("{}: {function} puts values into {param}, so {param} must be exactly {}, not {}", n.span, n.ty, n.arg);
+            }
+        }
+        Ok(())
+    }
+
     /// Fails when the parent class already has a member of this name, which the Blueprint
     /// compiler would refuse, or worse, take for the parent's.
     fn inherited(&self, name: &str, span: Span) -> Result<()> {
@@ -1017,10 +1356,17 @@ impl Program<'_> {
         }
     }
 
-    /// The inputs among the parameters: each one's name, type and whether it is a ref. The `out`
-    /// parameters are skipped, since a call does not pass them.
+    /// The inputs among the parameters: each one's name, type and whether it is a ref the
+    /// function may change, which a `const ref` is not. The `out` parameters are skipped, since a
+    /// call does not pass them.
     fn params(&self, params: &[ParamDecl]) -> Result<Vec<(String, Ty, bool)>> {
-        params.iter().filter(|p| !p.out).map(|p| Ok((p.name.clone(), self.ty(&p.ty)?, p.by_ref))).collect()
+        params.iter().filter(|p| !p.out).map(|p| Ok((p.name.clone(), self.ty(&p.ty)?, p.by_ref && !p.constant))).collect()
+    }
+
+    /// A dispatcher's parameters: each one's name, type, and whether it is passed by const
+    /// reference, the only reference a dispatcher passes.
+    fn dispatcher_params(&self, params: &[ParamDecl]) -> Result<Vec<(String, Ty, bool)>> {
+        params.iter().map(|p| Ok((p.name.clone(), self.ty(&p.ty)?, p.constant))).collect()
     }
 
     /// Each input's default, as text, as a pin holds it.
@@ -1109,7 +1455,11 @@ impl Program<'_> {
 
     /// A struct by name, as this Blueprint finds it.
     fn structure(&self, name: &str) -> Result<Option<String>> {
-        self.db.structure(name, &self.scope())
+        let found = self.db.structure(name, &self.scope())?;
+        if let Some(path) = found.as_ref().filter(|path| self.db.is_asset_fields(path)) {
+            bail!("{name} is the fields of the asset {path}, which only a component's field that takes them from that asset can set");
+        }
+        Ok(found)
     }
 
     /// An enum by name, as this Blueprint finds it.
@@ -1196,6 +1546,75 @@ enum Handler {
     Custom(String),
     /// A component's dispatcher, bound as the component's green + in the Details panel binds it.
     Bound(String, String),
+    /// An exec output of a node that is an event of its own, such as Input Key.
+    Node(NodeHandler),
+}
+
+/// A handler of an event node: the node, with its properties as text, the exec output it runs on,
+/// and the function it is built into.
+#[derive(Clone)]
+struct NodeHandler {
+    node: &'static nodes::EventNode,
+    properties: Vec<(&'static str, String)>,
+    output: &'static str,
+    function: String,
+    /// Whether it names the values the node passes.
+    takes_values: bool,
+}
+
+/// The handler `on Node(property: value, ...).Output(params)` declares, and its parameters, typed.
+fn node_handler(
+    program: &Program,
+    event: &str,
+    node: &syntax::NodeEvent,
+    params: &[ParamDecl],
+    ret: Option<&TypeName>,
+    function: String,
+    span: Span,
+) -> Result<(NodeHandler, Vec<(String, Ty, bool)>)> {
+    let db = program.db;
+    let Some(definition) = nodes::event_node(event) else {
+        let known: Vec<&str> = nodes::EVENT_NODES.iter().map(|e| e.name).collect();
+        bail!("{span}: {event} is no event node; the event nodes are {}", known.join(", "));
+    };
+    if !db.is_subclass(&program.parent, ACTOR) {
+        bail!("{span}: only an actor's Blueprint handles {event}, as only an actor takes input");
+    }
+    let ty_of = |name: &str| if name.starts_with('/') { Ty::Struct(name.to_string()) } else { builtins::plain_type(name).expect("an event node's type is a plain type or a path") };
+    let Some(output) = definition.runs.iter().copied().find(|o| *o == node.output) else {
+        bail!("{span}: {event} runs on {}, not {}", definition.runs.join(" or "), node.output);
+    };
+    let mut properties = Vec::new();
+    for (name, value) in &node.properties {
+        let Some((property, ty)) = definition.properties.iter().find(|(p, _)| p == name) else {
+            let names: Vec<&str> = definition.properties.iter().map(|(p, _)| *p).collect();
+            bail!("{}: {event} has no property {name}; it has {}", value.span, names.join(", "));
+        };
+        if properties.iter().any(|(p, _)| p == property) {
+            bail!("{}: {event}'s {name} is given twice", value.span);
+        }
+        properties.push((*property, literal(value, &ty_of(ty), program)?));
+    }
+    if let Some(t) = ret {
+        bail!("{}: {event}'s handler returns nothing", t.span);
+    }
+    if let Some(p) = params.iter().find(|p| p.out || p.by_ref) {
+        bail!("{span}: {event} passes its values as values, so {} cannot be {}", p.name, if p.out { "out" } else { "ref" });
+    }
+    let passes: Vec<String> = definition.passes.iter().map(|(n, t)| format!("{n}: {}", ty_of(t))).collect();
+    if !params.is_empty() && params.len() != definition.passes.len() {
+        bail!("{span}: {event}.{output} passes ({}); name each of them, or none", passes.join(", "));
+    }
+    let mut typed = Vec::new();
+    for (param, (pin, ty)) in params.iter().zip(definition.passes) {
+        let ty = ty_of(ty);
+        let given = program.ty(&param.ty)?;
+        if !db.assignable(&ty, &given) {
+            bail!("{span}: {event}'s {pin} is {ty}, not {given}");
+        }
+        typed.push((param.name.clone(), given, false));
+    }
+    Ok((NodeHandler { node: definition, properties, output, function, takes_values: !params.is_empty() }, typed))
 }
 
 impl Handler {
@@ -1205,6 +1624,15 @@ impl Handler {
             Handler::Event(event) => event_function(event),
             Handler::Custom(name) => name.clone(),
             Handler::Bound(component, dispatcher) => bound_function(component, dispatcher),
+            Handler::Node(node) => node.function.clone(),
+        }
+    }
+
+    /// The exec output of its node that runs it.
+    fn runs_on(&self) -> &str {
+        match self {
+            Handler::Node(node) => node.output,
+            _ => "then",
         }
     }
 
@@ -1217,23 +1645,33 @@ impl Handler {
                 // An interface's event is named by the interface, and the parent's by the parent.
                 let declared = program.event(event)?;
                 let class = if program.db.is_interface(&declared.owner) { declared.owner.clone() } else { program.parent.clone() };
-                let node = graph.node("event", NodeKind::Event { event: event.clone(), class });
+                let node = graph.node("event", nodes::EVENT.handled(NodeKind::Event { event: event.clone(), class }));
                 (node, declared.params.into_iter().map(|(n, _)| n).collect())
             }
             Handler::Custom(name) => {
-                let params: Vec<Param> = program.functions[name]
+                let event = &program.functions[name];
+                let params: Vec<Param> = event
                     .params
                     .iter()
-                    .map(|(n, t, _)| Ok(Param { name: n.clone(), ty: t.op_type()?, by_ref: false, default: None }))
+                    .map(|(n, t, _)| {
+                        let constant = event.const_refs.contains(n);
+                        Ok(Param { name: n.clone(), ty: t.op_type()?, by_ref: constant, constant, default: None })
+                    })
                     .collect::<Result<_>>()?;
                 let pins = params.iter().map(|p| p.name.clone()).collect();
-                (graph.node("event", NodeKind::CustomEvent { name: name.clone(), params }), pins)
+                (graph.node("event", nodes::CUSTOM_EVENT.handled(NodeKind::CustomEvent { name: name.clone(), params })), pins)
             }
             Handler::Bound(component, dispatcher) => {
-                let node = graph.node("bound", NodeKind::BoundEvent { component: component.clone(), dispatcher: dispatcher.clone() });
-                let Some(Ty::Object(class)) = program.members.get(component) else { unreachable!() };
-                let declared = program.db.dispatcher(class, dispatcher)?.unwrap_or_default();
+                let node = graph.node("bound", nodes::BOUND_EVENT.handled(NodeKind::BoundEvent { component: component.clone(), dispatcher: dispatcher.clone() }));
+                let Some(Ty::Object(class)) = program.component_held(component) else { unreachable!() };
+                let declared = program.db.dispatcher(&class, dispatcher)?.unwrap_or_default();
                 (node, declared.into_iter().map(|(n, _)| n).collect())
+            }
+            Handler::Node(handler) => {
+                let properties: Vec<(&str, String)> = handler.properties.iter().map(|(p, v)| (*p, v.clone())).collect();
+                let node = graph.node("input", handler.node.node.make(&properties, &[]));
+                let pins = if handler.takes_values { handler.node.passes.iter().map(|(p, _)| p.to_string()).collect() } else { Vec::new() };
+                (node, pins)
             }
         })
     }
@@ -1251,13 +1689,12 @@ fn waiting_handler(program: &Program, handler: &Handler, name: &str, body: &[Stm
         graph.aliases.insert(param.clone(), Value { source: Source::Pin(pin(&node, event_param)), ty: ty.clone() });
     }
     changed_in(body, &mut graph.changed, &|name| changes_container(program.db, name));
-    graph.cursor = vec![pin(&node, "then")];
+    graph.cursor = vec![pin(&node, handler.runs_on())];
     graph.block(body)?;
 
     // A local's get and set nodes become the variable's, whose pin is named after it. A custom
     // event's name is the source's own, so its variables take loom's prefix, as a handler's do.
-    let prefix = if name.starts_with(RESERVED_PREFIX) { name.to_string() } else { format!("{RESERVED_PREFIX}Event_{name}") };
-    let member = |local: &str| format!("{prefix}_{local}");
+    let member = |local: &str| built::waiting_variable(name, local);
     let mut renamed = HashMap::new();
     for op in &mut graph.ops {
         if let Op::Node { id, kind: NodeKind::Get { var, scope, .. } | NodeKind::Set { var, scope, .. }, .. } = op {
@@ -1292,6 +1729,9 @@ fn waiting_handler(program: &Program, handler: &Handler, name: &str, body: &[Stm
                 ty: ty.op_type()?,
                 default: None,
                 editable: false,
+                expose_on_spawn: false,
+                read_only: false,
+                transient: false,
                 // A handler's own state, which nothing else has any business reading.
                 private: true,
                 description: None,
@@ -1300,20 +1740,6 @@ fn waiting_handler(program: &Program, handler: &Handler, name: &str, body: &[Stm
         })
         .collect::<Result<_>>()?;
     Ok((variables, graph.ops))
-}
-
-fn event_function(event: &str) -> String {
-    format!("{RESERVED_PREFIX}On_{event}")
-}
-
-fn bound_function(component: &str, dispatcher: &str) -> String {
-    format!("{RESERVED_PREFIX}On_{component}_{dispatcher}")
-}
-
-/// The local that holds an `out` parameter while the function runs. It is not named after the
-/// parameter, since the result node's pin of that name is a property of the function too.
-fn out_local(param: &str) -> String {
-    format!("{RESERVED_PREFIX}Out_{param}")
 }
 
 fn pin(node: &str, pin: &str) -> PinRef {
@@ -1337,7 +1763,7 @@ fn no_member(db: &TypeDb, class: &str, name: &str) -> String {
     if db.editable_property(class, name).is_some_and(|p| p.private) {
         format!("{name} is private to {}, so only it can read or set it", short(db.property_owner(class, name).as_deref().unwrap_or(class)))
     } else if db.editable_property(class, name).is_some() {
-        format!("{name} is set only in the Details panel, so code cannot reach it; give it a value with `default`, or in a component's fields")
+        format!("{name} is hidden from Blueprints, so code cannot reach it; give it a value with `default`, or in a component's fields")
     } else {
         format!("{} has no {name}", short(class))
     }
@@ -1356,6 +1782,17 @@ fn class_default(program: &Program, path: &[String], value: &Expr, span: Span) -
     };
     let mut ty = property.ty;
     for (i, field) in rest.iter().enumerate() {
+        // A component the parent makes, whose fields this Blueprint sets on what it inherits, as
+        // the Details panel does with the inherited component selected, or any other object a
+        // field holds, such as a component's default subobject, whose fields are set where it
+        // lies, as expanding the field in the Details panel does.
+        if let Ty::Object(class) = &ty {
+            let Some(p) = db.editable_property(class, field) else {
+                bail!("{span}: {} has no {field}", short(class));
+            };
+            ty = p.ty;
+            continue;
+        }
         let Ty::Struct(structure) = &ty else { bail!("{span}: {} is not a struct, so it has no {field}", path[..=i].join(".")) };
         let Some(field_ty) = db.editable_field(structure, field) else {
             bail!("{span}: {} has no field {field}", short(structure));
@@ -1386,8 +1823,166 @@ fn class_default(program: &Program, path: &[String], value: &Expr, span: Span) -
     Ok(Op::ClassDefault { name, value: Some(literal(value, &ty, program)?), from: None })
 }
 
+/// The fields a component's or a widget's template sets, each as the Details panel would set it.
+fn template_fields(class: &str, fields: &[(String, Expr)], p: &Program) -> Result<Vec<ComponentField>> {
+    let mut set = Vec::new();
+    for (field, value) in fields {
+        // A path into the object a field holds, `Held.Field`, sets that field where it lies in
+        // the object the template's class made for it, as expanding the field in the Details
+        // panel does.
+        if let Some((held, rest)) = field.split_once('.') {
+            let Some(property) = p.db.editable_property(class, held) else {
+                bail!("{}: {} has no {held}", value.span, short(class));
+            };
+            let ty = field_path_type(&property.ty, held, rest, value.span, p)?;
+            object_field(field.clone(), value, &ty, p, &mut set)?;
+            continue;
+        }
+        let Some(property) = p.db.editable_property(class, field) else {
+            bail!("{}: {} has no {field}", value.span, short(class));
+        };
+        set.push(match p.db.asset_fields_holder(class, field) {
+            Some(holder) => {
+                let asset = fields.iter().find(|(f, _)| *f == holder).map(|(_, v)| v);
+                ComponentField { name: field.clone(), value: String::new(), fields: asset_fields(class, field, &holder, asset, value, p)? }
+            }
+            None => {
+                // A fixed-size array's items are set one by one, as `Scale[1]`.
+                if let (Some(dim), Ty::Array(inner)) = (property.dim, &property.ty) {
+                    let ExprKind::ArrayLiteral(items) = &value.kind else {
+                        bail!("{}: {}.{field} is {dim} of {inner}, written as an array", value.span, short(class));
+                    };
+                    if items.len() > dim {
+                        bail!("{}: {}.{field} holds {dim}, not {}", value.span, short(class), items.len());
+                    }
+                    for (i, item) in items.iter().enumerate() {
+                        object_field(format!("{field}[{i}]"), item, inner, p, &mut set)?;
+                    }
+                    continue;
+                }
+                object_field(field.clone(), value, &property.ty, p, &mut set)?;
+                continue;
+            }
+        });
+    }
+    Ok(set)
+}
+
+/// The type at `rest`, a path of fields, `a.b`, into a value of `ty` that `held` names: through
+/// the object an object field holds, or the fields of a struct.
+fn field_path_type(ty: &Ty, held: &str, rest: &str, span: Span, p: &Program) -> Result<Ty> {
+    let mut ty = ty.clone();
+    let mut at = held.to_string();
+    for field in rest.split('.') {
+        ty = match &ty {
+            Ty::Object(class) => match p.db.editable_property(class, field) {
+                Some(property) => property.ty,
+                None => bail!("{span}: {at} holds a {}, which has no {field}", short(class)),
+            },
+            Ty::Struct(structure) => match p.db.editable_field(structure, field) {
+                Some(field_ty) => field_ty,
+                None => bail!("{span}: {} has no field {field}", short(structure)),
+            },
+            _ => bail!("{span}: {at} is a {ty}, which holds no object or struct, so it has no {field}"),
+        };
+        at = format!("{at}.{field}");
+    }
+    Ok(ty)
+}
+
+/// A field of an object, set from text as the Details panel sets it. A struct written out sets the
+/// fields it gives, each by its path into the struct, `DisplayRate.Numerator`, and leaves the rest
+/// as the object's class has them, which a cooked object leaves out when they are the class's.
+fn object_field(path: String, value: &Expr, ty: &Ty, p: &Program, set: &mut Vec<ComponentField>) -> Result<()> {
+    if let (ExprKind::Make(name, fields), Ty::Struct(structure)) = (&value.kind, ty) {
+        let whole = fields.is_empty() || p.structure(name)?.as_deref() != Some(structure.as_str()) || fields.iter().any(|(f, _)| p.db.field_dim(structure, f).is_some());
+        if !whole {
+            for (field, v) in fields {
+                let Some(field_ty) = p.db.editable_field(structure, field) else {
+                    bail!("{}: {name} has no field {field} that is saved", v.span);
+                };
+                object_field(format!("{path}.{field}"), v, &field_ty, p, set)?;
+            }
+            return Ok(());
+        }
+    }
+    set.push(ComponentField { name: path, value: literal(value, ty, p)?, fields: Vec::new() });
+    Ok(())
+}
+
+/// The fields a template sets of a property whose fields come from the asset it holds in
+/// `holder`, such as a Niagara component's user parameters, written as the asset's struct:
+/// `NS_Sparks(Rate: 2.0)`. Only the fields it names are set; the rest stay as the asset has them.
+fn asset_fields(class: &str, field: &str, holder: &str, asset: Option<&Expr>, value: &Expr, p: &Program) -> Result<Vec<ComponentField>> {
+    let owner = short(class);
+    let Some(asset) = asset else {
+        bail!("{}: {owner}'s {field} takes its fields from the asset in its {holder}, so set {holder} too", value.span);
+    };
+    let ExprKind::Path(asset) = &asset.kind else {
+        bail!("{}: {owner}'s {field} takes its fields from the asset in its {holder}, so {holder} is written as the asset's path", asset.span);
+    };
+    let ExprKind::Make(name, given) = &value.kind else {
+        bail!("{}: {owner}'s {field} is written as the fields of {}, as {}(Name: value)", value.span, short(asset), short(asset));
+    };
+    // The asset is looked up by its path first, so a build that has not loaded it yet loads it.
+    let known = p.db.structure(asset, &p.scope())?.filter(|found| p.db.is_asset_fields(found));
+    if known.is_none() {
+        bail!(
+            "{}: the project's types have no fields of {asset}, so {owner}'s {field} cannot be checked; the Loom plugin saves an asset's fields when a build loads it, so build once in the editor with the asset in the project",
+            value.span
+        );
+    }
+    if p.db.structure(name, &p.scope())?.as_deref() != Some(asset.as_str()) {
+        bail!("{}: {owner}'s {field} is the fields of {}, its {holder}, not {name}", value.span, short(asset));
+    }
+    let mut set = Vec::new();
+    for (f, v) in given {
+        let Some(ty) = p.db.editable_field(asset, f) else {
+            bail!("{}: {} has no field {f} that a literal can set", v.span, short(asset));
+        };
+        if let Ty::Object(base) = &ty {
+            if p.db.is_subclass(base, DATA_INTERFACE) {
+                set.push(data_interface(f, base, v, p)?);
+                continue;
+            }
+        }
+        set.push(ComponentField { name: f.clone(), value: literal(v, &ty, p)?, fields: Vec::new() });
+    }
+    Ok(set)
+}
+
+/// A Niagara data interface parameter, an object the component owns, of `base` or a subclass:
+/// written as its class with the fields it sets, `NiagaraDataInterfaceCurve(Curve: ...)`, and
+/// given as the class's path with those fields.
+fn data_interface(field: &str, base: &str, value: &Expr, p: &Program) -> Result<ComponentField> {
+    let (name, given) = match &value.kind {
+        ExprKind::Make(name, given) => (name, given.as_slice()),
+        ExprKind::Name(name) => (name, &[][..]),
+        ExprKind::Call(name, args, false) if args.is_empty() => (name, &[][..]),
+        _ => bail!("{}: {field} is a data interface, an object the component owns, written as its class with the fields it sets, as {}(Name: value)", value.span, short(base)),
+    };
+    let Some(class) = p.db.class_in(name, false, &p.scope())? else {
+        bail!("{}: no class {name}", value.span);
+    };
+    if !p.db.is_subclass(&class, base) {
+        bail!("{}: {field} is a {}, and {} is not one", value.span, short(base), short(&class));
+    }
+    Ok(ComponentField { name: field.to_string(), value: class.clone(), fields: template_fields(&class, given, p)? })
+}
+
 fn literal(e: &Expr, ty: &Ty, p: &Program) -> Result<String> {
     let db = p.db;
+    if let Ty::AssetFields(holder) = ty {
+        bail!("{}: only a component's fields can set {ty}, beside the asset in its {holder}", e.span);
+    }
+    if let Ty::Text = ty {
+        if matches!(&e.kind, ExprKind::Str(s) if s.is_empty()) {
+            return Ok(String::new());
+        }
+        if let Some(text) = text_form(e) {
+            return text;
+        }
+    }
     // `S()` is the struct with every field at its zero.
     if let (ExprKind::Call(name, args, false), Ty::Struct(_)) = (&e.kind, ty) {
         if args.is_empty() && p.structure(name)?.is_some() {
@@ -1400,7 +1995,10 @@ fn literal(e: &Expr, ty: &Ty, p: &Program) -> Result<String> {
             let items: Vec<String> = items.iter().map(|i| item_literal(i, inner, p)).collect::<Result<_>>()?;
             format!("({})", items.join(","))
         }
-        (ExprKind::EmptyArray, Ty::Array(_) | Ty::Set(_)) | (ExprKind::MapLiteral(_), Ty::Map(..)) if is_empty_literal(e) => String::new(),
+        // An empty array is written as nothing, and an empty set or map as `()`, as the engine
+        // writes them; a set's or a map's text import refuses nothing.
+        (ExprKind::EmptyArray, Ty::Array(_)) => String::new(),
+        (ExprKind::EmptyArray, Ty::Set(_)) | (ExprKind::MapLiteral(_), Ty::Map(..)) if is_empty_literal(e) => "()".to_string(),
         (ExprKind::MapLiteral(entries), Ty::Map(key, value)) => {
             let mut seen = Vec::new();
             let mut pairs = Vec::new();
@@ -1423,6 +2021,8 @@ fn literal(e: &Expr, ty: &Ty, p: &Program) -> Result<String> {
             path.clone()
         }
         (ExprKind::Path(path), Ty::SoftObject(_) | Ty::Object(_)) => path.clone(),
+        // No object, as Unreal writes it in text.
+        (ExprKind::Null, Ty::Object(_) | Ty::Class(_) | Ty::SoftObject(_) | Ty::SoftClass(_)) => "None".to_string(),
         // A class written by name, as code writes one.
         (ExprKind::Name(name), Ty::Class(base) | Ty::SoftClass(base)) => {
             let Some(class) = db.class_in(name, false, &p.scope()).map_err(|err| anyhow!("{}: {err}", e.span))? else {
@@ -1438,6 +2038,11 @@ fn literal(e: &Expr, ty: &Ty, p: &Program) -> Result<String> {
             let colour = linear_colour(hex).map_err(|err| anyhow!("{}: {err}", e.span))?;
             if path == SLATE_COLOR { format!("(SpecifiedColor={colour})") } else { colour }
         }
+        // A key is written by its name, such as "F8", which is all Unreal reads of one in text.
+        (ExprKind::Str(key), Ty::Struct(path)) if path == KEY => key.clone(),
+        // A struct the engine reads from text of its own, with no fields the types show, such as a
+        // movie scene's frame range, is written as that text.
+        (ExprKind::Str(text), Ty::Struct(path)) if db.field_order(path).is_some_and(<[String]>::is_empty) => text.clone(),
         (ExprKind::Make(name, fields), Ty::Struct(path)) => {
             // A struct the engine makes with another's make function, such as Slate's stand-in
             // for a Vector2D, is written as that other struct.
@@ -1449,9 +2054,32 @@ fn literal(e: &Expr, ty: &Ty, p: &Program) -> Result<String> {
             let mut parts = Vec::new();
             for (field, value) in fields {
                 let Some(field_ty) = db.editable_field(&written, field) else {
-                    bail!("{}: {name} has no field {field} that Blueprints can set", value.span);
+                    bail!("{}: {name} has no field {field} that is saved", value.span);
                 };
+                // A fixed-size array's items are set one by one, as Field[1]=value.
+                if let (Some(dim), Ty::Array(inner)) = (db.field_dim(&written, field), &field_ty) {
+                    let ExprKind::ArrayLiteral(items) = &value.kind else {
+                        bail!("{}: {name}.{field} is {dim} of {inner}, written as an array", value.span);
+                    };
+                    if items.len() > dim {
+                        bail!("{}: {name}.{field} holds {dim}, not {}", value.span, items.len());
+                    }
+                    for (i, item) in items.iter().enumerate() {
+                        parts.push(format!("{field}[{i}]={}", item_literal(item, inner, p)?));
+                    }
+                    continue;
+                }
                 parts.push(format!("{field}={}", field_literal(value, &field_ty, p)?));
+            }
+            // Unreal reads a struct made only of numbers, such as a LinearColor or a Vector, only
+            // when every field is written, so each one left out is written as its zero.
+            if let Some(order) = db.field_order(&written).filter(|o| !o.is_empty()) {
+                let numbers = order.iter().all(|f| matches!(db.editable_field(&written, f), Some(Ty::Byte | Ty::Int | Ty::Int64 | Ty::Sized(_) | Ty::Float)));
+                if numbers {
+                    for field in order.iter().filter(|f| !fields.iter().any(|(given, _)| given == *f)) {
+                        parts.push(format!("{field}=0"));
+                    }
+                }
             }
             format!("({})", parts.join(","))
         }
@@ -1472,6 +2100,16 @@ fn literal(e: &Expr, ty: &Ty, p: &Program) -> Result<String> {
             format!("-{}", literal(inner, ty, p)?)
         }
         (ExprKind::Int(n), Ty::Int | Ty::Int64) => n.to_string(),
+        (ExprKind::Int(n), Ty::Sized(width)) => sized(i128::from(*n), *width, e.span)?,
+        (ExprKind::UInt(n), Ty::Sized(width)) => sized(i128::from(*n), *width, e.span)?,
+        (ExprKind::Unary(UnaryOp::Neg, inner), Ty::Sized(width)) if matches!(inner.kind, ExprKind::Int(_) | ExprKind::UInt(_)) => {
+            let n = match inner.kind {
+                ExprKind::Int(n) => i128::from(n),
+                ExprKind::UInt(n) => i128::from(n),
+                _ => unreachable!(),
+            };
+            sized(-n, *width, e.span)?
+        }
         (ExprKind::Int(n), Ty::Byte) => {
             if !(0..=255).contains(n) {
                 bail!("{}: a byte is 0 to 255, not {n}", e.span);
@@ -1485,8 +2123,21 @@ fn literal(e: &Expr, ty: &Ty, p: &Program) -> Result<String> {
         (ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_), _) => {
             bail!("{}: expected a {ty} literal", e.span)
         }
+        (ExprKind::UInt(n), _) => bail!("{}: {n} is above the greatest int64; only a uint64 field holds it", e.span),
         _ => bail!("{}: a value set here must be written out, such as 5, \"text\" or Vector(X: 1, Y: 2, Z: 3)", e.span),
     })
+}
+
+/// A whole number written for an integer of a width only C++ declares, refused outside its range,
+/// as the editor's number box would refuse it: the property's text import would store it cut to
+/// the width.
+fn sized(n: i128, width: Width, span: Span) -> Result<String> {
+    let (least, greatest) = width.range();
+    if !(least..=greatest).contains(&n) {
+        let article = if width.name().starts_with('i') { "an" } else { "a" };
+        bail!("{span}: {article} {} is {least} to {greatest}, not {n}", width.name());
+    }
+    Ok(n.to_string())
 }
 
 /// `#rrggbb` or `#rrggbbaa`, in sRGB as screens show it, as the linear colour Unreal holds.
@@ -1539,6 +2190,20 @@ fn is_empty_literal(e: &Expr) -> bool {
 }
 
 /// A literal inside a container's default, where strings, names and paths are quoted.
+/// The zero of a number, a bool, a string or an object, written out, for a field left out.
+fn zero_expr(ty: &Ty, span: Span) -> Option<Expr> {
+    let kind = match ty {
+        Ty::Float => ExprKind::Float(0.0),
+        Ty::Int | Ty::Int64 | Ty::Byte | Ty::Sized(_) => ExprKind::Int(0),
+        Ty::Bool => ExprKind::Bool(false),
+        Ty::Str | Ty::Name | Ty::Text => ExprKind::Str(String::new()),
+        // An object's pin left unset is none, as a Make node's is.
+        Ty::Object(_) | Ty::Class(_) | Ty::Interface(_) | Ty::SoftObject(_) | Ty::SoftClass(_) => ExprKind::Null,
+        _ => return None,
+    };
+    Some(Expr { kind, span })
+}
+
 fn item_literal(e: &Expr, ty: &Ty, p: &Program) -> Result<String> {
     if let Ty::Array(_) | Ty::Set(_) | Ty::Map(..) = ty {
         bail!("{}: Blueprints have no nested containers", e.span);
@@ -1551,9 +2216,40 @@ fn field_literal(e: &Expr, ty: &Ty, p: &Program) -> Result<String> {
     let text = literal(e, ty, p)?;
     Ok(match ty {
         Ty::Str | Ty::Name | Ty::SoftObject(_) | Ty::SoftClass(_) | Ty::Object(_) | Ty::Class(_) => format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")),
-        Ty::Text => format!("INVTEXT(\"{}\")", text.replace('\\', "\\\\").replace('"', "\\\"")),
+        Ty::Text if text.is_empty() => "INVTEXT(\"\")".to_string(),
         _ => text,
     })
+}
+
+/// A text written out, as the engine writes one in text and its text import reads it: a string as
+/// a text no language translates, `INVTEXT("...")`, `nsloctext(namespace, key, source)` as
+/// `NSLOCTEXT(...)` and `loctable(table, key)` as `LOCTABLE(...)`. None for anything else.
+fn text_form(e: &Expr) -> Option<Result<String>> {
+    let quoted = |s: &str| quoted_text(s);
+    match &e.kind {
+        ExprKind::Str(s) => Some(Ok(format!("INVTEXT({})", quoted(s)))),
+        ExprKind::Call(name, args, false) if name == "nsloctext" || name == "loctable" => {
+            let (form, count) = if name == "nsloctext" { ("NSLOCTEXT", 3) } else { ("LOCTABLE", 2) };
+            let parts: Option<Vec<String>> = args
+                .iter()
+                .map(|a| match &a.kind {
+                    ExprKind::Str(s) => Some(quoted(s)),
+                    _ => None,
+                })
+                .collect();
+            Some(match parts.filter(|p| p.len() == count) {
+                Some(parts) => Ok(format!("{form}({})", parts.join(", "))),
+                None => Err(anyhow!("{}: {}, each written out as a string", e.span, builtins::takes(name))),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// A string quoted as a text's parts are, with its line breaks and tabs escaped, since the engine's
+/// text import ends a quoted string at a line break.
+pub fn quoted_text(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t"))
 }
 
 /// A loop being lowered: the exec outputs `continue` and `break` left its body from, which join
@@ -1584,6 +2280,9 @@ struct Graph<'a> {
     /// parameter's name.
     outputs: Vec<(String, Ty)>,
     locals: Vec<(String, Ty)>,
+    /// The type each `let` that gives one writes, by the local's name, so a `float32` is made
+    /// 32-bit.
+    declared: HashMap<String, String>,
     /// Names bound by `let` to a call's outputs, which are read from the call node itself.
     aliases: HashMap<String, Value>,
     /// Names a `let` bound to a struct, array or map read where it lies rather than copied.
@@ -1605,12 +2304,16 @@ struct Graph<'a> {
     head: Option<Option<String>>,
     /// A `pure fn`'s body, which may change nothing outside the function.
     checks_effects: bool,
+    /// A `const fn`'s body, or a handler of a const event's, which may change none of the
+    /// Blueprint's variables and call only its const functions.
+    read_only: bool,
 }
 
 impl<'a> Graph<'a> {
     fn new(name: &str, program: &'a Program<'a>, params: HashMap<String, Ty>, ret: Option<Ty>) -> Self {
         Graph {
             checks_effects: false,
+            read_only: false,
             name: name.to_string(),
             graph: name.to_string(),
             handler: false,
@@ -1620,6 +2323,7 @@ impl<'a> Graph<'a> {
             ret,
             outputs: Vec::new(),
             locals: Vec::new(),
+            declared: HashMap::new(),
             aliases: HashMap::new(),
             views: HashSet::new(),
             changed: Vec::new(),
@@ -1653,7 +2357,7 @@ impl<'a> Graph<'a> {
     /// Returns from the function: a result node fed the return value, if any, and the current
     /// value of each `out` parameter.
     fn result(&mut self, value: Option<Value>) -> Result<()> {
-        let node = self.node("return", NodeKind::Result);
+        let node = self.node("return", nodes::RESULT.handled(NodeKind::Result));
         self.chain(&node, None);
         if let Some(value) = value {
             self.feed(value.source, pin(&node, RETURN_PIN));
@@ -1666,7 +2370,13 @@ impl<'a> Graph<'a> {
     }
 
     fn locals_declared(&self) -> Result<Vec<Local>> {
-        self.locals.iter().map(|(n, t)| Ok(Local { name: n.clone(), ty: t.op_type()?, default: None })).collect()
+        self.locals
+            .iter()
+            .map(|(n, t)| {
+                let ty = t.op_type()?;
+                Ok(Local { name: n.clone(), ty: self.declared.get(n).map_or(ty.clone(), |d| narrowed(ty, d)), default: None })
+            })
+            .collect()
     }
 
     /// Node ids are global in ops.json, so each carries its graph's name.
@@ -1674,10 +2384,10 @@ impl<'a> Graph<'a> {
         format!("{}/{local}", self.name)
     }
 
-    fn node(&mut self, prefix: &str, kind: NodeKind) -> String {
+    fn node(&mut self, prefix: &str, made: nodes::Made) -> String {
         self.count += 1;
         let id = self.id(&format!("{prefix}{}", self.count));
-        self.ops.push(Op::Node { graph: self.graph.clone(), id: id.clone(), kind });
+        self.ops.push(Op::Node { graph: self.graph.clone(), id: id.clone(), kind: made.kind() });
         id
     }
 
@@ -1709,7 +2419,7 @@ impl<'a> Graph<'a> {
         let db = self.program.db;
         changed_in(body, &mut self.changed, &|name| changes_container(db, name));
         let entry = self.id("entry");
-        self.ops.push(Op::Node { graph: self.name.clone(), id: entry.clone(), kind: NodeKind::Entry });
+        self.ops.push(Op::Node { graph: self.name.clone(), id: entry.clone(), kind: nodes::ENTRY.handled(NodeKind::Entry).kind() });
         self.cursor = vec![pin(&entry, "then")];
         self.block(body)?;
         // The end of the body gives back the outputs as a return does.
@@ -1757,6 +2467,9 @@ impl<'a> Graph<'a> {
     }
 
     fn stmt(&mut self, stmt: &Stmt) -> Result<()> {
+        if let Stmt::Comment(_) = stmt {
+            return Ok(());
+        }
         let span = match stmt {
             Stmt::Let { span, .. }
             | Stmt::Assign { span, .. }
@@ -1770,6 +2483,7 @@ impl<'a> Graph<'a> {
             | Stmt::Compound { span, .. }
             | Stmt::If { span, .. }
             | Stmt::Match { span, .. } => *span,
+            Stmt::Comment(_) => unreachable!("passed over above"),
             Stmt::Expr(e) => e.span,
         };
         if self.cursor.is_empty() {
@@ -1777,9 +2491,26 @@ impl<'a> Graph<'a> {
         }
         match stmt {
             Stmt::Let { name, ty, value, span } => {
+                if let Some(t) = ty {
+                    self.declared.insert(name.clone(), t.name.clone());
+                }
                 if self.params.contains_key(name) || self.output(name).is_some() || self.program.members.contains_key(name) || self.aliases.contains_key(name) {
                     bail!("{span}: {name} is already declared");
                 }
+                // A local declared with no value is set by nothing here: a function's locals
+                // start at their zeros, as one the My Blueprint panel adds does.
+                let Some(value) = value else {
+                    let declared = self.program.ty(ty.as_ref().expect("a let with no value has a type"))?;
+                    if let Ty::Delegate(_) = declared {
+                        bail!("{span}: {name} would hold a {declared}, and Blueprint has no delegate variables; pass it straight to what takes it");
+                    }
+                    match self.local(name) {
+                        Some(existing) if existing != declared => bail!("{span}: {name} is already a {existing}, so it cannot be a {declared} too"),
+                        Some(_) => {}
+                        None => self.locals.push((name.clone(), declared)),
+                    }
+                    return Ok(());
+                };
                 let literal_items = match &value.kind {
                     ExprKind::ArrayLiteral(items) => Some(items.as_slice()),
                     ExprKind::EmptyArray if ty.as_ref().is_some_and(|t| t.name.starts_with("array<")) => Some(&[][..]),
@@ -1852,9 +2583,9 @@ impl<'a> Graph<'a> {
                 let before = self.head.replace(None);
                 let value = self.condition(cond, *span)?;
                 let first = std::mem::replace(&mut self.head, before).flatten();
-                let branch = self.node("while", NodeKind::Branch);
-                self.chain(&branch, Some("then"));
-                self.feed(value, pin(&branch, "Condition"));
+                let branch = self.node("while", nodes::BRANCH.make(&[], &[]));
+                self.chain(&branch, Some(nodes::BRANCH.pin("then")));
+                self.feed(value, pin(&branch, nodes::BRANCH.pin("Condition")));
                 // Each pass starts again from the condition, including any call it made.
                 let start = first.unwrap_or_else(|| branch.clone());
                 self.loops.push(Loop { label: self.label.take(), ..Loop::default() });
@@ -1864,7 +2595,7 @@ impl<'a> Graph<'a> {
                 for from in std::mem::take(&mut self.cursor) {
                     self.link(from, pin(&start, "execute"));
                 }
-                self.cursor = vec![pin(&branch, "else")];
+                self.cursor = vec![pin(&branch, nodes::BRANCH.pin("else"))];
                 self.cursor.extend(inner.breaks);
             }
             Stmt::Break { label, span } => {
@@ -1884,13 +2615,14 @@ impl<'a> Graph<'a> {
             }
             Stmt::For { names, items, body, span } => self.for_loop(names, items, body, *span)?,
             Stmt::Count { name, first, last, body, span } => self.count_loop(name, first, last, body, *span)?,
+            Stmt::If { cond, then, otherwise, span } if self.if_row(cond, then, otherwise, *span)? => {}
             Stmt::If { cond, then, otherwise, span } => {
                 let value = self.condition(cond, *span)?;
-                let branch = self.node("if", NodeKind::Branch);
-                self.chain(&branch, Some("then"));
-                self.feed(value, pin(&branch, "Condition"));
+                let branch = self.node("if", nodes::BRANCH.make(&[], &[]));
+                self.chain(&branch, Some(nodes::BRANCH.pin("then")));
+                self.feed(value, pin(&branch, nodes::BRANCH.pin("Condition")));
                 self.block(then)?;
-                let after_then = std::mem::replace(&mut self.cursor, vec![pin(&branch, "else")]);
+                let after_then = std::mem::replace(&mut self.cursor, vec![pin(&branch, nodes::BRANCH.pin("else"))]);
                 self.block(otherwise)?;
                 self.cursor.extend(after_then);
             }
@@ -1904,6 +2636,7 @@ impl<'a> Graph<'a> {
                 }
                 self.block(&chain)?;
             }
+            Stmt::Comment(_) => unreachable!("passed over above"),
             Stmt::Expr(expr) => {
                 let (pure, _) = self.call_expr(expr)?;
                 if pure {
@@ -1912,6 +2645,72 @@ impl<'a> Graph<'a> {
             }
         }
         Ok(())
+    }
+
+    /// `if get_row(table, row_name, row)`, or `if !get_row(..)`: the Get Data Table Row node,
+    /// whose "then" sets `row` and runs the side a found row chooses, and whose "RowNotFound" runs
+    /// the other. False for any other condition.
+    fn if_row(&mut self, cond: &Expr, then: &[Stmt], otherwise: &[Stmt], span: Span) -> Result<bool> {
+        let (call, negated) = match &cond.kind {
+            ExprKind::Unary(UnaryOp::Not, inner) => (inner.as_ref(), true),
+            _ => (cond, false),
+        };
+        let ExprKind::Call(name, args, false) = &call.kind else { return Ok(false) };
+        if name != "get_row" {
+            return Ok(false);
+        }
+        let node = self.row_node(args, span)?;
+        let (found, missing) = if negated { (otherwise, then) } else { (then, otherwise) };
+        self.block(found)?;
+        let after_found = std::mem::replace(&mut self.cursor, vec![pin(&node, nodes::DATA_TABLE_ROW.pin("RowNotFound"))]);
+        self.block(missing)?;
+        self.cursor.extend(after_found);
+        Ok(true)
+    }
+
+    /// `get_row(table, row_name, row)` anywhere but an if's condition: whether the row was found,
+    /// held in a local that each of the node's ways out sets.
+    fn row_value(&mut self, args: &[Expr], span: Span) -> Result<Value> {
+        let node = self.row_node(args, span)?;
+        self.count += 1;
+        let local = built::Local::Found.name(self.count);
+        self.locals.push((local.clone(), Ty::Bool));
+        let set = || nodes::SET.handled(NodeKind::Set { var: local.clone(), scope: Scope::Local, class: None });
+        let found = Value { source: Source::Literal("true".into()), ty: Ty::Bool };
+        self.set(set(), &local, None, found);
+        let after_found = std::mem::replace(&mut self.cursor, vec![pin(&node, nodes::DATA_TABLE_ROW.pin("RowNotFound"))]);
+        let missing = Value { source: Source::Literal("false".into()), ty: Ty::Bool };
+        self.set(set(), &local, None, missing);
+        self.cursor.extend(after_found);
+        let get = self.node("get", nodes::GET.handled(NodeKind::Get { var: local.clone(), scope: Scope::Local, class: None }));
+        Ok(Value { source: Source::Pin(pin(&get, &local)), ty: Ty::Bool })
+    }
+
+    /// The Get Data Table Row node for `get_row(table, row_name, row)`, chained, with `row` set
+    /// on its "then", where the chain is left. Its "RowNotFound" is the caller's to follow.
+    fn row_node(&mut self, args: &[Expr], span: Span) -> Result<String> {
+        let [table, row_name, row] = args else {
+            bail!("{span}: {}, a data table, a row's name and a variable of the table's row struct", builtins::takes("get_row"));
+        };
+        let row_ty = self.expr_type_of_target(row, span)?;
+        if !matches!(row_ty, Ty::Struct(_)) {
+            bail!("{span}: get_row() sets a variable of the table's row struct, not a {row_ty}");
+        }
+        let table = self.arg(table, &Ty::Object(DATA_TABLE.into()))?;
+        let row_name = self.arg(row_name, &Ty::Name)?;
+        let node = self.node("row", nodes::DATA_TABLE_ROW.make(&[], &[]));
+        self.chain(&node, None);
+        self.feed(table.source, pin(&node, nodes::DATA_TABLE_ROW.pin("DataTable")));
+        self.feed(row_name.source, pin(&node, nodes::DATA_TABLE_ROW.pin("RowName")));
+        // The row is set from its pin as from a name only loom makes, so it is assigned as any
+        // value is.
+        self.cursor = vec![pin(&node, nodes::DATA_TABLE_ROW.pin("then"))];
+        let alias = built::row();
+        self.aliases.insert(alias.clone(), Value { source: Source::Pin(pin(&node, nodes::DATA_TABLE_ROW.pin("ReturnValue"))), ty: row_ty });
+        let set = self.assign(row, &Expr { kind: ExprKind::Name(alias.clone()), span }, span);
+        self.aliases.remove(&alias);
+        set?;
+        Ok(node)
     }
 
     /// Whether something the function changes lies on `path`, or `path` lies within it. An index
@@ -1951,7 +2750,7 @@ impl<'a> Graph<'a> {
             None if ty == Ty::Null => bail!("{span}: none needs a type: let {name}: SomeClass = none"),
             None => self.locals.push((name.to_string(), ty)),
         }
-        self.set(NodeKind::Set { var: name.to_string(), scope: Scope::Local, class: None }, name, None, value);
+        self.set(nodes::SET.handled(NodeKind::Set { var: name.to_string(), scope: Scope::Local, class: None }), name, None, value);
         Ok(())
     }
 
@@ -1969,13 +2768,14 @@ impl<'a> Graph<'a> {
             bail!("{span}: {what} is {to}, but the value is {}; pick one by name", value.ty);
         }
         if !self.db().assignable(&value.ty, to) {
-            bail!("{span}: {what} is {to}, but the value is {}", value.ty);
+            let (to, from) = told_apart(to, &value.ty);
+            bail!("{span}: {what} is {to}, but the value is {from}");
         }
         Ok(())
     }
 
     /// A set node on the chain, fed `value`, and with `target` as the object it writes to.
-    fn set(&mut self, kind: NodeKind, pin_name: &str, target: Option<Source>, value: Value) {
+    fn set(&mut self, kind: nodes::Made, pin_name: &str, target: Option<Source>, value: Value) {
         let node = self.node("set", kind);
         self.chain(&node, Some("then"));
         if let Some(target) = target {
@@ -1987,16 +2787,16 @@ impl<'a> Graph<'a> {
     /// `target = [a, b, c]`: empties the array, then adds each item in order. There is no node
     /// that makes an array from values of a type known in advance, so this is statements.
     fn fill_array(&mut self, target: &Expr, ty: &Ty, items: &[Expr], span: Span) -> Result<()> {
-        if !matches!(ty, Ty::Array(_)) {
-            bail!("{span}: an array literal can only fill an array, not a {ty}");
+        if !matches!(ty, Ty::Array(_) | Ty::Set(_)) {
+            bail!("{span}: an array literal can only fill an array or a set, not a {ty}");
         }
-        // A set node cannot leave an array unlinked, so the array is emptied in place.
+        // A set node cannot leave an array or a set unlinked, so it is emptied in place.
         let array = self.expr(target)?;
         self.container_call(array, "Clear", &[], span)?;
         for item in items {
             // an int written out stands for a float in an array of floats, as it does elsewhere
             let item = match (&item.kind, ty) {
-                (ExprKind::Int(n), Ty::Array(inner)) if **inner == Ty::Float => Expr { kind: ExprKind::Float(*n as f64), span: item.span },
+                (ExprKind::Int(n), Ty::Array(inner) | Ty::Set(inner)) if **inner == Ty::Float => Expr { kind: ExprKind::Float(*n as f64), span: item.span },
                 _ => item.clone(),
             };
             let array = self.expr(target)?;
@@ -2014,6 +2814,15 @@ impl<'a> Graph<'a> {
             );
         }
         Ok(())
+    }
+
+    /// Whether a place is one of the Blueprint's own variables, or a part of one.
+    fn member_of_self(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Name(name) => self.program.members.contains_key(name),
+            ExprKind::Member(holder, _) | ExprKind::Index(holder, _) => matches!(&holder.kind, ExprKind::Name(_)) && self.member_of_self(holder),
+            _ => false,
+        }
     }
 
     /// The type of a place the function holds itself: a local, or a field, item or value of a
@@ -2035,9 +2844,27 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// The `ref` parameter of the function being lowered that an expression names, if it names one.
+    fn own_ref(&self, e: &Expr) -> Option<RefParam> {
+        let ExprKind::Name(name) = &e.kind else { return None };
+        let function = self.program.functions.get(&self.name)?;
+        function.params.iter().any(|(p, _, by_ref)| *by_ref && p == name).then(|| (self.name.clone(), name.clone()))
+    }
+
     fn assign(&mut self, target: &Expr, value: &Expr, span: Span) -> Result<()> {
+        // Setting a `ref` parameter, or one of its items, puts a value into it.
+        let set = match &target.kind {
+            ExprKind::Index(holder, _) => holder,
+            _ => target,
+        };
+        if let Some(param) = self.own_ref(set) {
+            self.program.refs.borrow_mut().written.insert(param);
+        }
         if self.own_place(target).is_none() {
             self.effect(span, "this assigns what is outside it")?;
+            if self.read_only && self.member_of_self(target) {
+                bail!("{span}: {} is const, so it changes none of the Blueprint's variables", self.name);
+            }
         }
         match &value.kind {
             ExprKind::ArrayLiteral(items) => {
@@ -2064,11 +2891,14 @@ impl<'a> Graph<'a> {
                 // An output is assigned as the local that holds it, whose pin is named after the local.
                 let held = self.output(name);
                 let (ty, kind) = if let Some((local, t)) = &held {
-                    (t.clone(), NodeKind::Set { var: local.clone(), scope: Scope::Local, class: None })
+                    (t.clone(), nodes::SET.handled(NodeKind::Set { var: local.clone(), scope: Scope::Local, class: None }))
                 } else if let Some(t) = self.local(name) {
-                    (t, NodeKind::Set { var: name.clone(), scope: Scope::Local, class: None })
+                    (t, nodes::SET.handled(NodeKind::Set { var: name.clone(), scope: Scope::Local, class: None }))
                 } else if let Some(t) = self.program.members.get(name) {
-                    (t.clone(), NodeKind::Set { var: name.clone(), scope: Scope::SelfMember, class: None })
+                    if self.program.read_only.contains(name) {
+                        bail!("{span}: {name} is read-only");
+                    }
+                    (t.clone(), nodes::SET.handled(NodeKind::Set { var: name.clone(), scope: Scope::SelfMember, class: None }))
                 } else if self.params.contains_key(name) {
                     bail!("{span}: {name} is a parameter and cannot be assigned");
                 } else if self.aliases.contains_key(name) {
@@ -2078,7 +2908,7 @@ impl<'a> Graph<'a> {
                         bail!("{span}: {name} is read-only");
                     }
                     let class = self.db().property_owner(&self.program.parent, name);
-                    (p.ty, NodeKind::Set { var: name.clone(), scope: Scope::Inherited, class })
+                    (p.ty, nodes::SET.handled(NodeKind::Set { var: name.clone(), scope: Scope::Inherited, class }))
                 } else {
                     bail!("{span}: no variable {name}");
                 };
@@ -2086,6 +2916,18 @@ impl<'a> Graph<'a> {
                 self.check(&value, &ty, span, name)?;
                 let pin_name = held.as_ref().map_or(name.as_str(), |(local, _)| local.as_str());
                 self.set(kind, pin_name, None, value);
+            }
+            ExprKind::Member(object, field) if self.self_member(object, field).is_some() => {
+                let (ty, scope, class) = self.self_member(object, field).expect("checked by the guard");
+                if scope == Scope::SelfMember && self.program.read_only.contains(field) {
+                    bail!("{span}: {field} is read-only");
+                }
+                if scope == Scope::Inherited && self.db().property(&self.program.parent, field).is_some_and(|p| p.read_only) {
+                    bail!("{span}: {field} is read-only");
+                }
+                let value = self.arg(value, &ty)?;
+                self.check(&value, &ty, span, field)?;
+                self.set(nodes::SET.handled(NodeKind::Set { var: field.clone(), scope, class }), field, None, value);
             }
             ExprKind::Member(object, field) if matches!(object.kind, ExprKind::Name(_)) && matches!(self.expr_type_of_target(object, span), Ok(Ty::Struct(_))) => {
                 // A struct variable's field, set in place.
@@ -2121,21 +2963,46 @@ impl<'a> Graph<'a> {
                 let value = self.arg(value, &field_ty)?;
                 self.check(&value, &field_ty, span, field)?;
                 let target = self.expr(object)?;
-                let node = self.node("set", NodeKind::SetFields { r#struct: path.clone(), fields: vec![field.clone()] });
+                let node = self.node("set", nodes::SET_FIELDS.handled(NodeKind::SetFields { r#struct: path.clone(), fields: vec![field.clone()] }));
                 self.chain(&node, Some("then"));
                 self.feed(target.source, pin(&node, "StructRef"));
                 self.feed(value.source, pin(&node, field));
             }
             ExprKind::Member(target, field) => {
-                let object = self.expr(target)?;
+                let (object, property) = self.assigned_struct(target)?;
+                let made_by_function = matches!(&object.ty, Ty::Struct(path) if self.db().native_make(path).is_some());
+                if let (Ty::Struct(path), Some(read_only)) = (&object.ty, property) {
+                    if read_only && made_by_function {
+                        bail!("{span}: {field} lies in a read-only {}, which can't have one field set where it lies", short(path));
+                    }
+                }
+                if let (Ty::Struct(path), Some(_), false) = (&object.ty, property, made_by_function) {
+                    // An object's struct property has its field set where it lies, as a Set
+                    // Members node wired to the property does, which is how a Blueprint sets
+                    // one. The engine allows it on a read-only property too, and only warns.
+                    let path = path.clone();
+                    let Some(field_ty) = self.db().field(&path, field) else {
+                        bail!("{span}: {} has no field {field} that Blueprints can set", short(&path));
+                    };
+                    if self.db().field_read_only(&path, field) {
+                        bail!("{span}: {}'s {field} is read-only, so Blueprints can read it but not set it", short(&path));
+                    }
+                    let value = self.arg(value, &field_ty)?;
+                    self.check(&value, &field_ty, span, field)?;
+                    let node = self.node("set", nodes::SET_FIELDS.handled(NodeKind::SetFields { r#struct: path.clone(), fields: vec![field.clone()] }));
+                    self.chain(&node, Some("then"));
+                    self.feed(object.source, pin(&node, "StructRef"));
+                    self.feed(value.source, pin(&node, field));
+                    return Ok(());
+                }
                 if let Ty::Struct(_) = &object.ty {
                     // A field of a struct that is not a variable of its own, such as an object's
                     // property or an array's item: the struct is copied into a local, the field is
                     // set there, and the struct is put back where it came from.
                     self.count += 1;
-                    let local = format!("{RESERVED_PREFIX}Struct{}", self.count);
+                    let local = built::Local::Struct.name(self.count);
                     self.locals.push((local.clone(), object.ty.clone()));
-                    self.set(NodeKind::Set { var: local.clone(), scope: Scope::Local, class: None }, &local, None, object);
+                    self.set(nodes::SET.handled(NodeKind::Set { var: local.clone(), scope: Scope::Local, class: None }), &local, None, object);
                     let copy = Expr { kind: ExprKind::Name(local), span };
                     let member = Expr { kind: ExprKind::Member(Box::new(copy.clone()), field.clone()), span };
                     self.assign(&member, value, span)?;
@@ -2153,7 +3020,7 @@ impl<'a> Graph<'a> {
                 let owner = self.db().property_owner(class, field);
                 let value = self.arg(value, &p.ty)?;
                 self.check(&value, &p.ty, span, field)?;
-                let kind = NodeKind::Set { var: field.clone(), scope: Scope::External, class: owner };
+                let kind = nodes::SET.handled(NodeKind::Set { var: field.clone(), scope: Scope::External, class: owner });
                 self.set(kind, field, Some(object.source), value);
             }
             ExprKind::Index(array, index) => {
@@ -2170,7 +3037,7 @@ impl<'a> Graph<'a> {
                 }
                 let value = self.expr(value)?;
                 self.check(&value, &inner, span, "the item")?;
-                let node = self.node("call", NodeKind::Call { function: format!("{ARRAY}:Array_Set") });
+                let node = self.node("call", nodes::CALL.handled(NodeKind::Call { function: format!("{ARRAY}:Array_Set") }));
                 self.chain(&node, Some("then"));
                 // The array first, so the node knows its item type before the item is linked.
                 self.feed(array.source, pin(&node, "TargetArray"));
@@ -2180,6 +3047,22 @@ impl<'a> Graph<'a> {
             _ => bail!("{span}: only a variable, a member or an item can be assigned"),
         }
         Ok(())
+    }
+
+    /// What holds a field being assigned, lowered, and when it is an object's property, whether
+    /// that property is read-only, so can't be assigned as a whole.
+    fn assigned_struct(&mut self, target: &Expr) -> Result<(Value, Option<bool>)> {
+        if let ExprKind::Member(holder, prop) = &target.kind {
+            if self.self_member(holder, prop).is_none() && self.enum_name(holder)?.is_none() && self.class_name(holder)?.is_none() {
+                let holder = self.expr(holder)?;
+                let property = match &holder.ty {
+                    Ty::Object(class) => self.db().property(class, prop).map(|p| p.read_only),
+                    _ => None,
+                };
+                return Ok((self.member(holder, prop, target.span)?, property));
+            }
+        }
+        Ok((self.expr(target)?, None))
     }
 
     /// The type of something that can be assigned, without lowering it.
@@ -2204,31 +3087,25 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// A method of a container or a soft reference, from the table of them.
-    fn method(&self, on: On, name: &str, args: usize, span: Span) -> Result<&'static builtins::Method> {
-        builtins::method(on, name, args)
-            .ok_or_else(|| anyhow!("{span}: {} has {}, not {name} with {args} arguments", on.a(), builtins::methods_of(on)))
-    }
-
     /// The object if it is of `class`, and none otherwise. Pure.
     fn cast(&mut self, value: Value, class: &str) -> Value {
-        let node = self.node("cast", NodeKind::Cast { class: class.to_string() });
-        self.feed(value.source, pin(&node, "Object"));
-        Value { source: Source::Pin(pin(&node, "Result")), ty: Ty::Object(class.to_string()) }
+        let node = self.node("cast", nodes::CAST.make(&[("TargetType", class.to_string())], &[]));
+        self.feed(value.source, pin(&node, nodes::CAST.pin("Object")));
+        Value { source: Source::Pin(pin(&node, nodes::CAST.pin("Result"))), ty: Ty::Object(class.to_string()) }
     }
 
     /// The object as `interface` if it implements it, and none otherwise. Pure.
     fn interface_cast(&mut self, value: Value, interface: &str) -> Value {
-        let node = self.node("cast", NodeKind::Cast { class: interface.to_string() });
-        self.feed(value.source, pin(&node, "Object"));
-        Value { source: Source::Pin(pin(&node, "Result")), ty: Ty::Interface(interface.to_string()) }
+        let node = self.node("cast", nodes::CAST.make(&[("TargetType", interface.to_string())], &[]));
+        self.feed(value.source, pin(&node, nodes::CAST.pin("Object")));
+        Value { source: Source::Pin(pin(&node, nodes::CAST.pin("Result"))), ty: Ty::Interface(interface.to_string()) }
     }
 
     /// The class if it is `class` or a subclass, and none otherwise. Pure.
     fn class_cast(&mut self, value: Value, class: &str) -> Value {
-        let node = self.node("cast", NodeKind::ClassCast { class: class.to_string() });
-        self.feed(value.source, pin(&node, "Class"));
-        Value { source: Source::Pin(pin(&node, "Result")), ty: Ty::Class(class.to_string()) }
+        let node = self.node("cast", nodes::CLASS_CAST.make(&[("TargetType", class.to_string())], &[]));
+        self.feed(value.source, pin(&node, nodes::CLASS_CAST.pin("Class")));
+        Value { source: Source::Pin(pin(&node, nodes::CLASS_CAST.pin("Result"))), ty: Ty::Class(class.to_string()) }
     }
 
     /// A function of a container's library called on it, by the function's name without its
@@ -2262,39 +3139,43 @@ impl<'a> Graph<'a> {
         let Ty::Map(key_ty, value_ty) = &map.ty else { unreachable!() };
         self.check(&key, key_ty, span, "the key")?;
         let value_ty = (**value_ty).clone();
-        let node = self.node("pure", NodeKind::Call { function: format!("{MAP}:Map_Find") });
+        let node = self.node("pure", nodes::CALL.handled(NodeKind::Call { function: format!("{MAP}:Map_Find") }));
         self.feed(map.source, pin(&node, "TargetMap"));
         self.feed(key.source, pin(&node, "Key"));
         Ok(Value { source: Source::Pin(pin(&node, "Value")), ty: value_ty })
     }
 
-    /// A soft reference's methods: `load()` loads what it refers to and waits for it, and
-    /// `valid()` says whether it refers to anything.
-    fn soft_method(&mut self, soft: Value, name: &str, args: &[Expr], span: Span) -> Result<(bool, Option<Value>)> {
-        let method = self.method(On::Soft, name, args.len(), span)?;
-        let of_class = matches!(soft.ty, Ty::SoftClass(_));
-        let function = if of_class { method.class_function.unwrap_or(method.function) } else { method.function };
-        let pure = method.pure;
-        // Loading gives an object or a class of any class, which is cast back to the reference's.
-        let (param, ret) = match (name, of_class) {
-            ("load", false) => ("Asset", Ty::Object(OBJECT.into())),
-            ("load", true) => ("AssetClass", Ty::Class(OBJECT.into())),
-            (_, false) => ("SoftObjectReference", Ty::Bool),
-            (_, true) => ("SoftClassReference", Ty::Bool),
+    /// `load(reference)` loads what a soft reference refers to and waits for it, and
+    /// `valid(reference)` says whether it refers to anything.
+    fn soft(&mut self, name: &str, args: &[Expr], span: Span) -> Result<Value> {
+        let [reference] = args else { bail!("{span}: {}", builtins::takes(name)) };
+        let soft = self.expr(reference)?;
+        let of_class = match soft.ty {
+            Ty::SoftObject(_) => false,
+            Ty::SoftClass(_) => true,
+            ref other => bail!("{}: {name}() takes a soft reference, not {other}", reference.span),
+        };
+        let load = name == "load";
+        let (function, param, ret) = match (load, of_class) {
+            (true, false) => ("LoadAsset_Blocking", "Asset", Ty::Object(OBJECT.into())),
+            (true, true) => ("LoadClassAsset_Blocking", "AssetClass", Ty::Class(OBJECT.into())),
+            (false, false) => ("IsValidSoftObjectReference", "SoftObjectReference", Ty::Bool),
+            (false, true) => ("IsValidSoftClassReference", "SoftClassReference", Ty::Bool),
         };
         let library = self.program.library(SYSTEM, function)?;
         let reference = self.wired_arg(&library, param, soft.clone());
-        let node = self.node(if pure { "pure" } else { "call" }, NodeKind::Call { function: format!("{SYSTEM}:{function}") });
-        if !pure {
+        let node = self.node(if load { "call" } else { "pure" }, nodes::CALL.handled(NodeKind::Call { function: format!("{SYSTEM}:{function}") }));
+        if load {
             self.chain(&node, Some("then"));
         }
         self.feed(reference.source, pin(&node, param));
         let loaded = Value { source: Source::Pin(pin(&node, "ReturnValue")), ty: ret };
-        Ok((pure, Some(match &soft.ty {
-            Ty::SoftObject(class) if name == "load" && class != OBJECT => self.cast(loaded, class),
-            Ty::SoftClass(class) if name == "load" && class != OBJECT => self.class_cast(loaded, class),
+        // Loading gives an object or a class of any class, which is cast back to the reference's.
+        Ok(match &soft.ty {
+            Ty::SoftObject(class) if load && class != OBJECT => self.cast(loaded, class),
+            Ty::SoftClass(class) if load && class != OBJECT => self.class_cast(loaded, class),
             _ => loaded,
-        })))
+        })
     }
 
     /// `for item in array { }` walks the array by index, and `for item, i in array { }` names the
@@ -2326,12 +3207,12 @@ impl<'a> Graph<'a> {
         let item_ty = (**item_ty).clone();
 
         self.count += 1;
-        let index = format!("{RESERVED_PREFIX}Index{}", self.count);
+        let index = built::Local::Index.name(self.count);
         self.locals.push((index.clone(), Ty::Int));
         let zero = Value { source: Source::Literal("0".into()), ty: Ty::Int };
-        self.set(NodeKind::Set { var: index.clone(), scope: Scope::Local, class: None }, &index, None, zero);
+        self.set(nodes::SET.handled(NodeKind::Set { var: index.clone(), scope: Scope::Local, class: None }), &index, None, zero);
 
-        let length = self.node("pure", NodeKind::Call { function: format!("{ARRAY}:Array_Length") });
+        let length = self.node("pure", nodes::CALL.handled(NodeKind::Call { function: format!("{ARRAY}:Array_Length") }));
         self.feed(array.source.clone(), pin(&length, "TargetArray"));
         let current = self.name(&index, span)?;
         let more = self.pure_library(
@@ -2340,16 +3221,16 @@ impl<'a> Graph<'a> {
             vec![("A", current), ("B", Value { source: Source::Pin(pin(&length, "ReturnValue")), ty: Ty::Int })],
             Ty::Bool,
         )?;
-        let branch = self.node("for", NodeKind::Branch);
-        self.chain(&branch, Some("then"));
-        self.feed(more.source, pin(&branch, "Condition"));
+        let branch = self.node("for", nodes::BRANCH.make(&[], &[]));
+        self.chain(&branch, Some(nodes::BRANCH.pin("then")));
+        self.feed(more.source, pin(&branch, nodes::BRANCH.pin("Condition")));
 
         // The item is read where it is used, at the index of the pass that uses it.
-        let get = self.node("item", NodeKind::ArrayGet);
-        self.feed(array.source, pin(&get, "Array"));
+        let get = self.node("item", nodes::ARRAY_GET.make(&[], &[]));
+        self.feed(array.source, pin(&get, nodes::ARRAY_GET.pin("Array")));
         let current = self.name(&index, span)?;
-        self.feed(current.source, pin(&get, "Dimension 1"));
-        let item = Value { source: Source::Pin(pin(&get, "Output")), ty: item_ty };
+        self.feed(current.source, pin(&get, nodes::ARRAY_GET.pin("Dimension 1")));
+        let item = Value { source: Source::Pin(pin(&get, nodes::ARRAY_GET.pin("Output"))), ty: item_ty };
         self.aliases.insert(names[0].clone(), item.clone());
         if let Some(map) = map {
             let value = self.map_find(map, item, span)?;
@@ -2371,12 +3252,12 @@ impl<'a> Graph<'a> {
         if !self.cursor.is_empty() {
             let current = self.name(&index, span)?;
             let next = self.pure_library(MATH, "Add_IntInt", vec![("A", current), ("B", Value { source: Source::Literal("1".into()), ty: Ty::Int })], Ty::Int)?;
-            self.set(NodeKind::Set { var: index.clone(), scope: Scope::Local, class: None }, &index, None, next);
+            self.set(nodes::SET.handled(NodeKind::Set { var: index.clone(), scope: Scope::Local, class: None }), &index, None, next);
             for from in std::mem::take(&mut self.cursor) {
                 self.link(from, pin(&branch, "execute"));
             }
         }
-        self.cursor = vec![pin(&branch, "else")];
+        self.cursor = vec![pin(&branch, nodes::BRANCH.pin("else"))];
         self.cursor.extend(inner.breaks);
         Ok(())
     }
@@ -2412,7 +3293,7 @@ impl<'a> Graph<'a> {
     /// A value computed now into a local of its own, and the name that reads it.
     fn hoist(&mut self, value: &Expr, span: Span) -> Result<Expr> {
         self.count += 1;
-        let name = format!("{RESERVED_PREFIX}Target{}", self.count);
+        let name = built::Local::Target.name(self.count);
         let read = self.expr(value)?;
         self.let_local(&name, None, read, span)?;
         Ok(Expr { kind: ExprKind::Name(name), span: value.span })
@@ -2428,10 +3309,13 @@ impl<'a> Graph<'a> {
         let first_value = self.arg(first, &Ty::Int)?;
         self.check(&first_value, &Ty::Int, first.span, "a count's first number")?;
 
-        self.count += 1;
-        let index = format!("{RESERVED_PREFIX}Index{}", self.count);
-        self.locals.push((index.clone(), Ty::Int));
-        self.set(NodeKind::Set { var: index.clone(), scope: Scope::Local, class: None }, &index, None, first_value);
+        // The count is kept in a local of the build's named for the counter, which the lift reads
+        // the loop back by. Two loops of one counter in a function share it.
+        let index = built::counter(name);
+        if self.local(&index).is_none() {
+            self.locals.push((index.clone(), Ty::Int));
+        }
+        self.set(nodes::SET.handled(NodeKind::Set { var: index.clone(), scope: Scope::Local, class: None }), &index, None, first_value);
 
         // Each pass starts again from `last`, including any call it makes, as a while's
         // condition does.
@@ -2441,9 +3325,9 @@ impl<'a> Graph<'a> {
         let current = self.name(&index, span)?;
         let more = self.pure_library(MATH, "LessEqual_IntInt", vec![("A", current), ("B", last_value)], Ty::Bool)?;
         let first_node = std::mem::replace(&mut self.head, before).flatten();
-        let branch = self.node("for", NodeKind::Branch);
-        self.chain(&branch, Some("then"));
-        self.feed(more.source, pin(&branch, "Condition"));
+        let branch = self.node("for", nodes::BRANCH.make(&[], &[]));
+        self.chain(&branch, Some(nodes::BRANCH.pin("then")));
+        self.feed(more.source, pin(&branch, nodes::BRANCH.pin("Condition")));
         let start = first_node.unwrap_or_else(|| branch.clone());
 
         let current = self.name(&index, span)?;
@@ -2458,12 +3342,12 @@ impl<'a> Graph<'a> {
         if !self.cursor.is_empty() {
             let current = self.name(&index, span)?;
             let next = self.pure_library(MATH, "Add_IntInt", vec![("A", current), ("B", Value { source: Source::Literal("1".into()), ty: Ty::Int })], Ty::Int)?;
-            self.set(NodeKind::Set { var: index.clone(), scope: Scope::Local, class: None }, &index, None, next);
+            self.set(nodes::SET.handled(NodeKind::Set { var: index.clone(), scope: Scope::Local, class: None }), &index, None, next);
             for from in std::mem::take(&mut self.cursor) {
                 self.link(from, pin(&start, "execute"));
             }
         }
-        self.cursor = vec![pin(&branch, "else")];
+        self.cursor = vec![pin(&branch, nodes::BRANCH.pin("else"))];
         self.cursor.extend(inner.breaks);
         Ok(())
     }
@@ -2494,11 +3378,12 @@ impl<'a> Graph<'a> {
             }
         }
         if !quoted {
-            if matches!(name, "create_widget" | "construct") {
+            if matches!(name, "create_widget" | "create_drag_drop" | "construct" | "spawn" | "add_component") {
                 self.effect(span, format!("it calls {name}, which makes an object"))?;
             }
             if let Some(value) = self.builtin(name, args, span)? {
-                return Ok((!matches!(name, "create_widget" | "construct"), Some(value)));
+                // get_row() sets its row, so it does something on its own too.
+                return Ok((!matches!(name, "create_widget" | "create_drag_drop" | "construct" | "spawn" | "add_component" | "get_row" | "load"), Some(value)));
             }
         }
         // A function of an interface this Blueprint implements, called on this object as on any
@@ -2528,7 +3413,7 @@ impl<'a> Graph<'a> {
                         outputs[0]
                     );
                 }
-                bail!("{span}: {name} takes ({}), and {required} of them are required", names.join(", "));
+                bail!("{span}: {name} takes {}", takes(&names, required));
             }
             let params = function.params.clone();
             let defaults = function.defaults.clone();
@@ -2538,10 +3423,23 @@ impl<'a> Graph<'a> {
             if !pure {
                 self.effect(span, format!("it calls {name}, which is not pure"))?;
             }
+            if self.read_only && !function.constant {
+                bail!("{span}: {} is const, so it calls only the Blueprint's const functions; write `const fn {name}`", self.name);
+            }
             let mut values = Vec::new();
             for (arg, (param, ty, by_ref)) in args.iter().zip(&params) {
                 let value = if *by_ref { self.ref_arg(arg, param)? } else { self.arg(arg, ty)? };
                 self.check(&value, ty, arg.span, param)?;
+                if *by_ref {
+                    let callee = (name.to_string(), param.clone());
+                    let mut refs = self.program.refs.borrow_mut();
+                    if let Some(own) = self.own_ref(arg) {
+                        refs.passed.push((own, callee.clone()));
+                    }
+                    if value.ty != *ty {
+                        refs.narrower.push(Narrower { span: arg.span, callee, arg: value.ty.clone(), ty: ty.clone() });
+                    }
+                }
                 values.push((param.clone(), value.source));
             }
             // A parameter left out takes its default, written on the call as the editor would.
@@ -2550,7 +3448,7 @@ impl<'a> Graph<'a> {
                 values.push((param.clone(), Source::Literal(default)));
             }
             // A pure function is a node off the chain, run each time its value is read.
-            let node = self.node(if pure { "pure" } else { "call" }, NodeKind::Call { function: format!("self:{name}") });
+            let node = self.node(if pure { "pure" } else { "call" }, nodes::CALL.handled(NodeKind::Call { function: format!("self:{name}") }));
             if !pure {
                 self.chain(&node, Some("then"));
             }
@@ -2574,9 +3472,73 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// `add_component(template, transform, [manual])`, on this actor or, as
+    /// `actor.add_component(...)`, on `on`. The template is this Blueprint's either way.
+    fn add_component(&mut self, on: Option<&Expr>, args: &[Expr], span: Span) -> Result<Value> {
+        let (template, transform, manual) = match args {
+            [template, transform] => (template, transform, None),
+            [template, transform, manual] => (template, transform, Some(manual)),
+            _ => bail!("{span}: {}, such as add_component(StaticMeshComponent(StaticMesh: Mesh), Where)", builtins::takes("add_component")),
+        };
+        if !self.db().is_subclass(&self.program.parent, ACTOR) {
+            bail!("{span}: only an actor adds components");
+        }
+        let (class_name, fields) = match &template.kind {
+            ExprKind::Name(n) => (n, &[][..]),
+            ExprKind::Call(n, a, false) if a.is_empty() => (n, &[][..]),
+            ExprKind::Make(n, f) => (n, f.as_slice()),
+            _ => bail!("{}: add_component() takes a component's class, with what its template sets, as in StaticMeshComponent(StaticMesh: ...)", template.span),
+        };
+        let Some(class) = self.db().class_in(class_name, false, &self.program.scope()).map_err(|e| anyhow!("{}: {e}", template.span))? else {
+            bail!("{}: no class {class_name}", template.span);
+        };
+        if !self.db().is_subclass(&class, ACTOR_COMPONENT) {
+            bail!("{}: {} is not a component", template.span, short(&class));
+        }
+        if !self.db().may_instance(&class) {
+            bail!("{}: {}", template.span, not_instanced("component", &class, self.db()));
+        }
+        let set = template_fields(&class, fields, self.program)?;
+        let transform = self.arg(transform, &Ty::Struct(TRANSFORM.into()))?;
+        self.check(&transform, &Ty::Struct(TRANSFORM.into()), span, "add_component()'s transform")?;
+        let manual = match manual {
+            Some(m) => {
+                let m = self.arg(m, &Ty::Bool)?;
+                self.check(&m, &Ty::Bool, span, "add_component()'s attached by hand")?;
+                Some(m)
+            }
+            None => None,
+        };
+        // The actor it is added to, when another than this one, as `actor.add_component(...)`.
+        let on = match on {
+            Some(actor) => {
+                let actor = self.expr(actor)?;
+                if !matches!(&actor.ty, Ty::Object(c) if self.db().is_subclass(c, ACTOR)) {
+                    bail!("{span}: only an actor adds components, not {}", actor.ty);
+                }
+                Some(actor)
+            }
+            None => None,
+        };
+        let node = self.node("add", nodes::ADD_COMPONENT.handled(NodeKind::AddComponent { class: class.clone(), fields: set }));
+        self.feed(transform.source, pin(&node, "RelativeTransform"));
+        if let Some(m) = manual {
+            self.feed(m.source, pin(&node, "bManualAttachment"));
+        }
+        if let Some(actor) = on {
+            self.feed(actor.source, pin(&node, "self"));
+        }
+        self.chain(&node, Some("then"));
+        Ok(Value { source: Source::Pin(pin(&node, "ReturnValue")), ty: Ty::Object(class) })
+    }
+
     fn method_call(&mut self, object: &Expr, name: &str, args: &[Expr], span: Span) -> Result<(bool, Option<Value>)> {
         if matches!(&object.kind, ExprKind::Name(n) if n == "super") {
             return self.super_call(name, args, span);
+        }
+        if name == "add_component" {
+            let value = self.add_component(Some(object), args, span)?;
+            return Ok((false, Some(value)));
         }
         let binds = matches!(name, "bind" | "unbind" | "unbind_all");
         if let Some(params) = self.dispatcher(object) {
@@ -2598,6 +3560,12 @@ impl<'a> Graph<'a> {
             }
             return self.call(&function, None, args, span);
         }
+        // A method that adds to a `ref` parameter puts a value into it.
+        if matches!(name, "Add" | "AddUnique" | "Append" | "Insert" | "Set" | "AddItems") {
+            if let Some(param) = self.own_ref(object) {
+                self.program.refs.borrow_mut().written.insert(param);
+            }
+        }
         let target = self.expr(object)?;
         if matches!(target.ty, Ty::Array(_) | Ty::Map(..) | Ty::Set(_)) && self.checks_effects && self.own_place(object).is_none() {
             if self.db().container_function(&target.ty, name).ok().flatten().is_some_and(|(f, _)| !f.pure) {
@@ -2606,7 +3574,10 @@ impl<'a> Graph<'a> {
         }
         match target.ty {
             Ty::Array(_) | Ty::Map(..) | Ty::Set(_) => return self.container_call(target, name, args, span),
-            Ty::SoftObject(_) | Ty::SoftClass(_) => return self.soft_method(target, name, args, span),
+            Ty::SoftObject(_) | Ty::SoftClass(_) if matches!(name, "load" | "valid") => {
+                bail!("{span}: a soft reference has no methods; write {name}(reference)")
+            }
+            Ty::SoftObject(_) | Ty::SoftClass(_) => bail!("{span}: a soft reference has no methods"),
             _ => {}
         }
         if let Ty::Interface(interface) = &target.ty {
@@ -2652,7 +3623,7 @@ impl<'a> Graph<'a> {
         self.effect(span, format!("it changes what {dispatcher} calls"))?;
         let own = |graph: &Self| {
             graph.program.dispatchers.get(dispatcher).map(|params| {
-                params.iter().map(|(name, ty)| Slot { name: name.clone(), ty: ty.clone(), passing: Passing::of_blueprint(ty, false), floats: Floats::Double }).collect::<Vec<_>>()
+                params.iter().map(|(name, ty, constant)| Slot { name: name.clone(), ty: ty.clone(), passing: Passing::of_blueprint(ty, *constant), floats: Floats::Double }).collect::<Vec<_>>()
             })
         };
         // This Blueprint's own dispatcher is on this object, whose class may not be built yet.
@@ -2678,14 +3649,14 @@ impl<'a> Graph<'a> {
             ("bind" | "unbind", [function]) => {
                 let delegate = self.delegate(function, &signature, &dispatcher)?;
                 let kind = if method == "bind" {
-                    NodeKind::AddDelegate { class, dispatcher }
+                    nodes::ADD_DELEGATE.handled(NodeKind::AddDelegate { class, dispatcher })
                 } else {
-                    NodeKind::RemoveDelegate { class, dispatcher }
+                    nodes::REMOVE_DELEGATE.handled(NodeKind::RemoveDelegate { class, dispatcher })
                 };
                 (self.node(method, kind), Some(delegate))
             }
             ("bind" | "unbind", _) => bail!("{span}: {method}() takes a function, as in {dispatcher}.{method}(OnDone)"),
-            (_, []) => (self.node("unbind_all", NodeKind::ClearDelegate { class, dispatcher }), None),
+            (_, []) => (self.node("unbind_all", nodes::CLEAR_DELEGATE.handled(NodeKind::ClearDelegate { class, dispatcher })), None),
             _ => bail!("{span}: unbind_all() takes nothing"),
         };
         self.chain(&node, Some("then"));
@@ -2738,7 +3709,7 @@ impl<'a> Graph<'a> {
                 bits(s.floats)
             );
         }
-        let node = self.node("delegate", NodeKind::Delegate { function });
+        let node = self.node("delegate", nodes::DELEGATE.handled(NodeKind::Delegate { function }));
         if let Some(object) = object {
             self.feed(object, pin(&node, "self"));
         }
@@ -2806,10 +3777,11 @@ impl<'a> Graph<'a> {
                     if declared.pure {
                         bail!("{}: {name} is pure, and Blueprint binds only a function with exec pins", e.span);
                     }
+                    // A const ref is passed by reference, as a signature passes one.
                     let mut shape: Vec<Slot> = declared
                         .params
                         .iter()
-                        .map(|(n, t, by_ref)| Slot { name: n.clone(), ty: t.clone(), passing: Passing::of_blueprint(t, *by_ref), floats: Floats::Double })
+                        .map(|(n, t, by_ref)| Slot { name: n.clone(), ty: t.clone(), passing: Passing::of_blueprint(t, *by_ref || declared.const_refs.contains(n)), floats: Floats::Double })
                         .collect();
                     // Its outputs follow its inputs, as Unreal orders a Blueprint function's parameters.
                     shape.extend(declared.outputs.iter().map(|(n, t)| Slot { name: n.clone(), ty: t.clone(), passing: Passing::Out, floats: Floats::Double }));
@@ -2852,7 +3824,7 @@ impl<'a> Graph<'a> {
     }
 
     /// If `e` names one of this Blueprint's dispatchers, its parameters.
-    fn dispatcher(&self, e: &Expr) -> Option<Vec<(String, Ty)>> {
+    fn dispatcher(&self, e: &Expr) -> Option<Vec<(String, Ty, bool)>> {
         let ExprKind::Name(name) = &e.kind else { return None };
         if self.declared(name) {
             return None;
@@ -2861,23 +3833,23 @@ impl<'a> Graph<'a> {
     }
 
     /// `Dispatcher.broadcast(args)`: calls everything bound to it.
-    fn broadcast(&mut self, object: &Expr, params: Vec<(String, Ty)>, method: &str, args: &[Expr], span: Span) -> Result<(bool, Option<Value>)> {
+    fn broadcast(&mut self, object: &Expr, params: Vec<(String, Ty, bool)>, method: &str, args: &[Expr], span: Span) -> Result<(bool, Option<Value>)> {
         let ExprKind::Name(dispatcher) = &object.kind else { unreachable!() };
         self.effect(span, format!("it broadcasts {dispatcher}"))?;
         if method != "broadcast" {
             bail!("{span}: {dispatcher} is a dispatcher, which has broadcast(), bind(), unbind() and unbind_all()");
         }
         if args.len() != params.len() {
-            let names: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+            let names: Vec<String> = params.iter().map(|(n, t, _)| format!("{n}: {t}")).collect();
             bail!("{span}: {dispatcher} passes ({}), not {} arguments", names.join(", "), args.len());
         }
         let mut values = Vec::new();
-        for (arg, (param, ty)) in args.iter().zip(&params) {
+        for (arg, (param, ty, _)) in args.iter().zip(&params) {
             let value = self.arg(arg, ty)?;
             self.check(&value, ty, arg.span, param)?;
             values.push((param.clone(), value.source));
         }
-        let node = self.node("broadcast", NodeKind::Broadcast { dispatcher: dispatcher.clone() });
+        let node = self.node("broadcast", nodes::BROADCAST.handled(NodeKind::Broadcast { dispatcher: dispatcher.clone() }));
         self.chain(&node, Some("then"));
         for (param, value) in values {
             self.feed(value, pin(&node, &param));
@@ -2902,13 +3874,13 @@ impl<'a> Graph<'a> {
         // which leaves a pin that no longer takes a value written out.
         let second = match second.source {
             Source::Literal(value) => {
-                let literal = self.node("pure", NodeKind::EnumLiteral { r#enum: path.clone() });
-                self.feed(Source::Literal(value), pin(&literal, "Enum"));
-                Source::Pin(pin(&literal, "ReturnValue"))
+                let literal = self.node("pure", nodes::ENUM_LITERAL.make(&[("Enum", path.clone())], &[]));
+                self.feed(Source::Literal(value), pin(&literal, nodes::ENUM_LITERAL.pin("Enum")));
+                Source::Pin(pin(&literal, nodes::ENUM_LITERAL.pin("ReturnValue")))
             }
             other => other,
         };
-        let node = self.node("pure", NodeKind::EnumEqual { r#enum: path });
+        let node = self.node("pure", nodes::ENUM_EQUAL.handled(NodeKind::EnumEqual { r#enum: path }));
         self.feed(first.source, pin(&node, "A"));
         self.feed(second, pin(&node, "B"));
         let equal = Value { source: Source::Pin(pin(&node, "ReturnValue")), ty: Ty::Bool };
@@ -2953,12 +3925,22 @@ impl<'a> Graph<'a> {
         let required = function.params.iter().filter(|p| !p.optional).count();
         if args.len() < required || args.len() > function.params.len() {
             let names: Vec<String> = function.params.iter().map(|p| format!("{}: {}", p.name, p.ty)).collect();
-            bail!("{span}: {} takes ({}), and {} of them are required", function.name, names.join(", "), required);
+            bail!("{span}: {} takes {}", function.name, takes(&names, required));
         }
         let mut values = Vec::new();
         for (arg, param) in args.iter().zip(&function.params) {
             let value = if param.by_ref { self.ref_arg(arg, &param.name)? } else { self.arg(arg, &param.ty)? };
             self.check(&value, &param.ty, arg.span, &param.name)?;
+            // A function loom doesn't build declares a parameter `ref` to change it, so it may put
+            // values into it, and it takes exactly the parameter's type.
+            if param.by_ref {
+                if let Some(own) = self.own_ref(arg) {
+                    self.program.refs.borrow_mut().written.insert(own);
+                }
+                if value.ty != param.ty {
+                    bail!("{}: {} may put values into {}, so {} must be exactly {}, not {}", arg.span, function.name, param.name, param.name, param.ty, value.ty);
+                }
+            }
             values.push(value);
         }
         Ok(values)
@@ -2972,11 +3954,13 @@ impl<'a> Graph<'a> {
             bail!("{span}: super.{name} calls the parent's {name}, so it goes in the `on {name}` or `fn {name}` that overrides it");
         }
         let parent = self.program.parent.clone();
-        let Some(function) = self.db().function_in(&parent, name, &["not_callable"]).map_err(|e| anyhow!("{span}: {e}"))? else {
+        // An event is not called but its parent's version is, and so is the construction script,
+        // which is internal to the engine.
+        let Some(function) = self.db().function_in(&parent, name, &["not_callable", "internal"]).map_err(|e| anyhow!("{span}: {e}"))? else {
             bail!("{span}: {} has no {name} to call", short(&parent));
         };
         let values = self.args_for(&function, args, span)?;
-        let node = self.node("super", NodeKind::CallParent { function: format!("{}:{}", function.owner, function.name) });
+        let node = self.node("super", nodes::CALL_PARENT.handled(NodeKind::CallParent { function: format!("{}:{}", function.owner, function.name) }));
         self.chain(&node, Some("then"));
         for (value, param) in values.into_iter().zip(&function.params) {
             self.feed(value.source, pin(&node, &param.name));
@@ -2995,8 +3979,10 @@ impl<'a> Graph<'a> {
         let mut values = Vec::new();
         let mut output_class = None;
         for (value, param) in args.into_iter().zip(&function.params) {
+            // The editor takes the class from a class argument, or from an object argument's
+            // type, as GetObjectClass's output is the class of the object it is given.
             if function.determines_output_type.as_deref() == Some(param.name.as_str()) {
-                if let Ty::Class(class) = &value.ty {
+                if let Ty::Class(class) | Ty::Object(class) = &value.ty {
                     output_class = Some(class.clone());
                 }
             }
@@ -3006,9 +3992,9 @@ impl<'a> Graph<'a> {
         let pure = function.pure && !message;
         let reference = format!("{}:{}", function.owner, function.name);
         let node = if message {
-            self.node("message", NodeKind::Message { function: reference })
+            self.node("message", nodes::MESSAGE.handled(NodeKind::Message { function: reference }))
         } else {
-            self.node(if pure { "pure" } else { "call" }, NodeKind::Call { function: reference })
+            self.node(if pure { "pure" } else { "call" }, nodes::CALL.handled(NodeKind::Call { function: reference }))
         };
         if !pure {
             self.chain(&node, Some("then"));
@@ -3061,14 +4047,14 @@ impl<'a> Graph<'a> {
             no_delegate(to)?;
         }
         let value = self.condition(cond, span)?;
-        let branch = self.node("if", NodeKind::Branch);
-        self.chain(&branch, Some("then"));
-        self.feed(value, pin(&branch, "Condition"));
+        let branch = self.node("if", nodes::BRANCH.make(&[], &[]));
+        self.chain(&branch, Some(nodes::BRANCH.pin("then")));
+        self.feed(value, pin(&branch, nodes::BRANCH.pin("Condition")));
         let mut then = match to {
             Some(to) => self.arg(a, to)?,
             None => self.expr(a)?,
         };
-        let after_then = std::mem::replace(&mut self.cursor, vec![pin(&branch, "else")]);
+        let after_then = std::mem::replace(&mut self.cursor, vec![pin(&branch, nodes::BRANCH.pin("else"))]);
         let otherwise = self.arg(b, to.unwrap_or(&then.ty))?;
         let ty = match to {
             Some(to) => to.clone(),
@@ -3089,15 +4075,15 @@ impl<'a> Graph<'a> {
         self.check(&otherwise, &ty, b.span, "this side")?;
 
         self.count += 1;
-        let local = format!("{RESERVED_PREFIX}If{}", self.count);
+        let local = built::Local::If.name(self.count);
         self.locals.push((local.clone(), ty.clone()));
-        let set = || NodeKind::Set { var: local.clone(), scope: Scope::Local, class: None };
+        let set = || nodes::SET.handled(NodeKind::Set { var: local.clone(), scope: Scope::Local, class: None });
         let after_else = std::mem::replace(&mut self.cursor, after_then);
         self.set(set(), &local, None, then);
         let done = std::mem::replace(&mut self.cursor, after_else);
         self.set(set(), &local, None, otherwise);
         self.cursor.extend(done);
-        let node = self.node("get", NodeKind::Get { var: local.clone(), scope: Scope::Local, class: None });
+        let node = self.node("get", nodes::GET.handled(NodeKind::Get { var: local.clone(), scope: Scope::Local, class: None }));
         Ok(Value { source: Source::Pin(pin(&node, &local)), ty })
     }
 
@@ -3126,9 +4112,9 @@ impl<'a> Graph<'a> {
             bail!("{span}: a match compares an int, a string, a name or an enum value, not {}", matched.ty);
         }
         self.count += 1;
-        let local = format!("{RESERVED_PREFIX}Match{}", self.count);
+        let local = built::Local::Match.name(self.count);
         self.locals.push((local.clone(), matched.ty.clone()));
-        self.set(NodeKind::Set { var: local.clone(), scope: Scope::Local, class: None }, &local, None, matched);
+        self.set(nodes::SET.handled(NodeKind::Set { var: local.clone(), scope: Scope::Local, class: None }), &local, None, matched);
 
         let mut listed = HashSet::new();
         let mut conditions = Vec::new();
@@ -3185,9 +4171,26 @@ impl<'a> Graph<'a> {
         if let (ExprKind::Int(n), Ty::Float) = (&arg.kind, to) {
             return Ok(Value { source: Source::Literal(format!("{n}.0")), ty: Ty::Float });
         }
+        // A whole number written out on a byte's pin is that byte, as the pin holds it.
+        if let (ExprKind::Int(n), Ty::Byte) = (&arg.kind, to) {
+            if !(0..=255).contains(n) {
+                bail!("{}: {n} is not a byte, which holds 0 to 255", arg.span);
+            }
+            return Ok(Value { source: Source::Literal(n.to_string()), ty: Ty::Byte });
+        }
         // A string written out stands for a name where a name is expected.
         if let (ExprKind::Str(text), Ty::Name) = (&arg.kind, to) {
             return Ok(Value { source: Source::Literal(text.clone()), ty: Ty::Name });
+        }
+        // So does it for a text, which the pin holds as a text no language translates, and so do
+        // a localized text and a string table's written out.
+        if let Ty::Text = to {
+            if matches!(&arg.kind, ExprKind::Str(s) if s.is_empty()) {
+                return Ok(Value { source: Source::Literal(String::new()), ty: Ty::Text });
+            }
+            if let Some(text) = text_form(arg) {
+                return Ok(Value { source: Source::Literal(text?), ty: Ty::Text });
+            }
         }
         // An asset's path stands for the asset, or a soft reference to it, as the pin's asset
         // picker would give it. A class is checked when the types know it.
@@ -3208,10 +4211,12 @@ impl<'a> Graph<'a> {
                 return Ok(Value { source: Source::Literal(name.clone()), ty: to.clone() });
             }
         }
-        // An array written out is filled into a local of its own, which the call then reads.
-        if let (ExprKind::ArrayLiteral(items), Ty::Array(_)) = (&arg.kind, to) {
+        // An array or a set written out is filled into a local of its own, which the call then
+        // reads.
+        if let (ExprKind::ArrayLiteral(items), Ty::Array(_) | Ty::Set(_)) = (&arg.kind, to) {
             self.count += 1;
-            let local = format!("{RESERVED_PREFIX}Array{}", self.count);
+            let kind = if matches!(to, Ty::Set(_)) { built::Local::Set } else { built::Local::Array };
+            let local = kind.name(self.count);
             self.locals.push((local.clone(), to.clone()));
             let target = Expr { kind: ExprKind::Name(local), span: arg.span };
             self.fill_array(&target, to, items, arg.span)?;
@@ -3220,7 +4225,7 @@ impl<'a> Graph<'a> {
         // So is a map, which a local of its own starts out as an empty one.
         if let (ExprKind::MapLiteral(entries), Ty::Map(..)) = (&arg.kind, to) {
             self.count += 1;
-            let local = format!("{RESERVED_PREFIX}Map{}", self.count);
+            let local = built::Local::Map.name(self.count);
             self.locals.push((local.clone(), to.clone()));
             let target = Expr { kind: ExprKind::Name(local), span: arg.span };
             for (key, value) in entries {
@@ -3234,11 +4239,47 @@ impl<'a> Graph<'a> {
 
     /// An argument for a by-reference parameter: a variable, which the function may change.
     fn ref_arg(&mut self, arg: &Expr, param: &str) -> Result<Value> {
-        let ExprKind::Name(name) = &arg.kind else {
+        // A variable, or a field of one, as a struct's broken out on a pin wired to the parameter.
+        let mut root = arg;
+        while let ExprKind::Member(object, _) = &root.kind {
+            root = object;
+        }
+        let ExprKind::Name(name) = &root.kind else {
             bail!("{}: {param} is passed by reference, so its argument must be a variable", arg.span);
         };
         if self.views.contains(name) {
             bail!("{}: {name} reads a value where it lies, and {param} may change it; give it a type, let {name}: T = ..., to copy it", arg.span);
+        }
+        if self.params.contains_key(name) && self.program.functions.get(&self.name).is_some_and(|f| f.const_refs.contains(name)) {
+            bail!("{}: {name} is a const ref, which the function may not change, so it can't be passed to {param}, which may change it", arg.span);
+        }
+        // The compiler refuses a read-only property, or a field of one, for a parameter the
+        // function may change.
+        let mut fields = Vec::new();
+        let mut at = arg;
+        while let ExprKind::Member(object, field) = &at.kind {
+            fields.push(field.as_str());
+            at = object;
+        }
+        let mut ty = self.params.get(name).cloned().or_else(|| self.expr_type_of_target(root, arg.span).ok());
+        if self.program.read_only.contains(name) && self.local(name).is_none() && !self.params.contains_key(name) {
+            bail!("{}: {name} is read-only, so it can't be passed to {param}, which may change it", arg.span);
+        }
+        if let Some(p) = self.db().property(&self.program.parent, name).filter(|_| self.local(name).is_none() && !self.params.contains_key(name)) {
+            if p.read_only {
+                bail!("{}: {name} is read-only, so it can't be passed to {param}, which may change it", arg.span);
+            }
+        }
+        for field in fields.into_iter().rev() {
+            ty = match ty {
+                Some(Ty::Object(class)) => match self.db().property(&class, field) {
+                    Some(p) if p.read_only => bail!("{}: {field} is read-only, so it can't be passed to {param}, which may change it", arg.span),
+                    Some(p) => Some(p.ty),
+                    None => None,
+                },
+                Some(Ty::Struct(path)) => self.db().field(&path, field),
+                _ => None,
+            };
         }
         self.expr(arg)
     }
@@ -3252,11 +4293,11 @@ impl<'a> Graph<'a> {
     fn wire(&mut self, value: Value) -> Value {
         let Source::Literal(_) = value.source else { return value };
         self.count += 1;
-        let local = format!("{RESERVED_PREFIX}Value{}", self.count);
+        let local = built::Local::Value.name(self.count);
         self.locals.push((local.clone(), value.ty.clone()));
         let ty = value.ty.clone();
-        self.set(NodeKind::Set { var: local.clone(), scope: Scope::Local, class: None }, &local, None, value);
-        let node = self.node("get", NodeKind::Get { var: local.clone(), scope: Scope::Local, class: None });
+        self.set(nodes::SET.handled(NodeKind::Set { var: local.clone(), scope: Scope::Local, class: None }), &local, None, value);
+        let node = self.node("get", nodes::GET.handled(NodeKind::Get { var: local.clone(), scope: Scope::Local, class: None }));
         Value { source: Source::Pin(pin(&node, &local)), ty }
     }
 
@@ -3275,7 +4316,7 @@ impl<'a> Graph<'a> {
             }
             values.push((param, self.wired_arg(&function, param, value).source));
         }
-        let node = self.node("pure", NodeKind::Call { function: format!("{}:{}", function.owner, function.name) });
+        let node = self.node("pure", nodes::CALL.handled(NodeKind::Call { function: format!("{}:{}", function.owner, function.name) }));
         for (param, value) in values {
             self.feed(value, pin(&node, param));
         }
@@ -3300,49 +4341,182 @@ impl<'a> Graph<'a> {
             Ty::Int => self.pure_library(MATH, "Conv_IntToByte", vec![("InInt", value)], Ty::Byte)?.source,
             other => bail!("{}: {name}() takes a number, not {other}", arg.span),
         };
-        let node = self.node("enum", NodeKind::ByteToEnum { r#enum: path.clone() });
-        self.feed(byte, pin(&node, "Byte"));
-        Ok(Some(Value { source: Source::Pin(pin(&node, "ReturnValue")), ty: Ty::Enum(path) }))
+        // Unchecked, so a value the enum does not name comes through as it is.
+        let node = self.node("enum", nodes::BYTE_TO_ENUM.make(&[("Enum", path.clone()), ("bSafe", "False".into())], &[]));
+        self.feed(byte, pin(&node, nodes::BYTE_TO_ENUM.pin("Byte")));
+        Ok(Some(Value { source: Source::Pin(pin(&node, nodes::BYTE_TO_ENUM.pin("ReturnValue"))), ty: Ty::Enum(path) }))
+    }
+
+    /// A node a built-in makes, as its definition says: each argument given to its pin, and the
+    /// node's value of the class its class argument names.
+    /// A built-in's node, from `definitions`, the built-ins of its name: the one whose class
+    /// argument's base the class given is, when they differ in that alone.
+    fn defined(&mut self, definitions: &[&'static nodes::Builtin], args: &[Expr], span: Span) -> Result<Value> {
+        let mut definition = definitions[0];
+        // Values given by name, after the arguments, go to pins the node makes for itself.
+        let given = args.iter().position(|a| matches!(a.kind, ExprKind::Named(..))).unwrap_or(args.len());
+        let (args, by_name) = args.split_at(given);
+        if let Some(late) = by_name.iter().find(|a| !matches!(a.kind, ExprKind::Named(..))) {
+            bail!("{}: {}()'s values by name come after its arguments", late.span, definition.name);
+        }
+        if !by_name.is_empty() && definition.node.made_inputs.is_none() {
+            bail!("{}: {}() takes no value by name", by_name[0].span, definition.name);
+        }
+        let required = definition.args.iter().filter(|a| !a.optional).count();
+        if args.len() < required || args.len() > definition.args.len() {
+            bail!("{span}: {}", builtins::takes(definition.name));
+        }
+        let mut ty = None;
+        let mut class_given = Vec::new();
+        let mut fed = Vec::new();
+        for (i, expr) in args.iter().enumerate() {
+            match definition.args[i].kind {
+                nodes::ArgKind::Class { .. } => {
+                    // A class's path is the class, as the pin's class picker gives it.
+                    let value = self.arg(expr, &Ty::Class(OBJECT.into()))?;
+                    let Ty::Class(class) = &value.ty else { bail!("{}: {}()'s {} argument is a class, not {}", expr.span, definition.name, definition.args[i].name, value.ty) };
+                    let base_of = |d: &nodes::Builtin| match d.args[i].kind {
+                        nodes::ArgKind::Class { base, .. } => base,
+                        nodes::ArgKind::Object(_) | nodes::ArgKind::Value(_) => unreachable!("built-ins of one name differ only in a class argument's base"),
+                    };
+                    let Some(fits) = definitions.iter().copied().find(|d| self.db().is_subclass(class, base_of(d))) else {
+                        let bases: Vec<String> = definitions.iter().map(|d| short(base_of(d)))
+                            .map(|b| format!("{} {b}", if b.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" })).collect();
+                        bail!("{}: {} is not {}", expr.span, short(class), bases.join(" or "));
+                    };
+                    definition = fits;
+                    let nodes::ArgKind::Class { refused, .. } = definition.args[i].kind else { unreachable!() };
+                    if let Some(r) = refused.iter().find(|r| self.db().is_subclass(class, r.class)) {
+                        bail!("{}: {} is {}", expr.span, short(class), r.why);
+                    }
+                    class_given.push((i, class.clone()));
+                    ty = Some(Ty::Object(class.clone()));
+                }
+                nodes::ArgKind::Object(_) | nodes::ArgKind::Value(_) => {
+                    let to = match definition.args[i].kind {
+                        nodes::ArgKind::Object(base) => Ty::Object(base.into()),
+                        nodes::ArgKind::Value(ty) => Ty::from_dump(ty).expect("a built-in's argument is of a type loom has"),
+                        nodes::ArgKind::Class { .. } => unreachable!(),
+                    };
+                    let value = self.arg(expr, &to)?;
+                    self.check(&value, &to, expr.span, &format!("{}()'s {}", definition.name, definition.args[i].name))?;
+                    fed.push((i, value));
+                }
+            }
+        }
+        let ty = ty.expect("a definition's node gives a value of its class argument's class");
+        let made = definition.node;
+        // A class argument sets the node's property of its name, or reshapes the pin.
+        let (properties, reshape): (Vec<_>, Vec<_>) = class_given.into_iter()
+            .map(|(i, class)| (definition.args[i].pin, class))
+            .partition(|(to, _)| made.properties.contains(to));
+        let node = self.node(definition.name, made.make(&properties, &reshape));
+        for (i, value) in fed {
+            self.feed(value.source, pin(&node, made.pin(definition.args[i].pin)));
+        }
+        // Each value by name sets the property of that name on what the node makes, on the pin
+        // the node makes for it once its class is set.
+        let Ty::Object(class) = &ty else { unreachable!("a definition's node gives an object") };
+        let mut named = HashSet::new();
+        for arg in by_name {
+            let ExprKind::Named(field, value) = &arg.kind else { unreachable!() };
+            if !named.insert(field.as_str()) {
+                bail!("{}: {}() is given {field} twice", arg.span, definition.name);
+            }
+            if self.db().dispatcher(class, field).map_err(|e| anyhow!("{}: {e}", arg.span))?.is_some() {
+                bail!("{}: {field} is a dispatcher of {}, not a property it exposes on spawn, so {}() has no pin for it", arg.span, short(class), definition.name);
+            }
+            let Some(property) = self.db().editable_property(class, field) else {
+                bail!("{}: {} has no {field}", arg.span, short(class));
+            };
+            if property.exposed == Some(false) {
+                bail!("{}: {} does not expose {field} on spawn, so {}() has no pin for it; a source's variable is exposed as `editable spawn var`", arg.span, short(class), definition.name);
+            }
+            let value = self.arg(value, &property.ty)?;
+            self.check(&value, &property.ty, arg.span, field)?;
+            self.feed(value.source, pin(&node, &made.made_pin(field)));
+        }
+        // A pure node has no flow of execution to join.
+        if made.outputs.contains(&"then") {
+            self.chain(&node, Some(made.pin("then")));
+        }
+        Ok(Value { source: Source::Pin(pin(&node, made.pin(definition.result))), ty })
     }
 
     fn builtin(&mut self, name: &str, args: &[Expr], span: Span) -> Result<Option<Value>> {
         if builtins::function(name).is_none() {
             return Ok(None);
         }
-        if name == "create_widget" {
-            let [arg] = args else { bail!("{span}: create_widget() takes a widget Blueprint's class") };
-            let value = self.expr(arg)?;
-            let Ty::Class(class) = &value.ty else { bail!("{span}: create_widget() takes a class, not {}", value.ty) };
-            if !self.db().is_subclass(class, USER_WIDGET) {
-                bail!("{span}: {} is not a widget", short(class));
+        if name == "get_row" {
+            return self.row_value(args, span).map(Some);
+        }
+        if name == "nsloctext" || name == "loctable" {
+            let call = Expr { kind: ExprKind::Call(name.to_string(), args.to_vec(), false), span };
+            let text = text_form(&call).expect("a text built-in")?;
+            return Ok(Some(Value { source: Source::Literal(text), ty: Ty::Text }));
+        }
+        let definitions = nodes::named(name);
+        if !definitions.is_empty() {
+            return self.defined(&definitions, args, span).map(Some);
+        }
+        if name == "add_component" {
+            return self.add_component(None, args, span).map(Some);
+        }
+        if name == "format" {
+            let Some((pattern, values)) = args.split_first() else { bail!("{span}: {}", builtins::takes("format")) };
+            // The pattern is written out, as a string or a localized text, whose source string
+            // names the node's pins.
+            let text = match &pattern.kind {
+                ExprKind::Str(text) => text,
+                ExprKind::Call(name, args, false) if name == "nsloctext" => match args.as_slice() {
+                    [_, _, Expr { kind: ExprKind::Str(source), .. }] => source,
+                    _ => bail!("{}: {}, each written out as a string", pattern.span, builtins::takes("nsloctext")),
+                },
+                _ => bail!("{}: format()'s pattern must be written out, since the node it makes has a pin for each {{name}} in it", pattern.span),
+            };
+            let held = text_form(pattern).expect("a text written out")?;
+            let names = builtins::format_parameters(text);
+            // Each value is given by the name of the pin it goes to, as `Score: value`.
+            let mut given: Vec<(&String, &Expr, Span)> = Vec::new();
+            for value in values {
+                let ExprKind::Named(name, value) = &value.kind else {
+                    bail!("{}: format() takes each value by the name in its pattern, as name: value", value.span)
+                };
+                if !names.contains(name) {
+                    let named = names.iter().map(|n| format!("{{{n}}}")).collect::<Vec<_>>().join(", ");
+                    bail!("{}: the pattern has no {{{name}}}; it names {}", value.span, if named.is_empty() { "nothing".to_string() } else { named });
+                }
+                if given.iter().any(|(n, _, _)| *n == name) {
+                    bail!("{}: format() is given {name} twice", value.span);
+                }
+                given.push((name, value, value.span));
             }
-            let node = self.node("widget", NodeKind::CreateWidget { class: class.clone() });
-            self.chain(&node, Some("then"));
-            return Ok(Some(Value { source: Source::Pin(pin(&node, "ReturnValue")), ty: Ty::Object(class.clone()) }));
+            if let Some(missing) = names.iter().find(|n| !given.iter().any(|(g, _, _)| g == n)) {
+                bail!("{span}: format() is given no value for {{{missing}}}; give it as {missing}: value");
+            }
+            let mut fed = Vec::new();
+            for (name, value, _) in given {
+                let v = self.expr(value)?;
+                let allowed = matches!(v.ty, Ty::Int | Ty::Int64 | Ty::Float | Ty::Text | Ty::Str | Ty::Name | Ty::Bool | Ty::Byte | Ty::Object(_))
+                    || matches!(&v.ty, Ty::Enum(path) if path == TEXT_GENDER);
+                if !allowed {
+                    bail!("{}: format() takes an int, int64, float, text, string, name, bool, byte or object for {{{name}}}, not {}", value.span, v.ty);
+                }
+                // The node's pins take their type from what is linked to them, so a value written
+                // out goes through a local.
+                fed.push((name.clone(), self.wire(v)));
+            }
+            let node = self.node("format", nodes::FORMAT_TEXT.make(&[], &[("Format", held)]));
+            for (name, v) in fed {
+                self.feed(v.source, pin(&node, &nodes::FORMAT_TEXT.made_pin(&name)));
+            }
+            return Ok(Some(Value { source: Source::Pin(pin(&node, nodes::FORMAT_TEXT.pin("Result"))), ty: Ty::Text }));
         }
         if name == "include" {
             bail!("{span}: include() can only be a variable's default");
         }
-        if name == "construct" {
-            let [class, outer] = args else { bail!("{span}: construct() takes a class and the object to hold the new one") };
-            let class = self.expr(class)?;
-            let Ty::Class(class) = &class.ty else { bail!("{span}: construct() takes a class, not {}", class.ty) };
-            if self.db().is_subclass(class, ACTOR) {
-                bail!("{span}: {} is an actor, which is spawned rather than constructed", short(class));
-            }
-            if self.db().is_subclass(class, USER_WIDGET) {
-                bail!("{span}: {} is a widget Blueprint; make it with create_widget()", short(class));
-            }
-            let outer = self.expr(outer)?;
-            self.check(&outer, &Ty::Object(OBJECT.into()), span, "outer")?;
-            let node = self.node("construct", NodeKind::Construct { class: class.clone() });
-            // the node's outer pin is named self
-            self.feed(outer.source, pin(&node, "self"));
-            self.chain(&node, Some("then"));
-            return Ok(Some(Value { source: Source::Pin(pin(&node, "ReturnValue")), ty: Ty::Object(class.clone()) }));
-        }
         if name == "cast" {
-            let [value, class] = args else { bail!("{span}: cast() takes an object and a class, as in cast(asset, Blueprint)") };
+            let [value, class] = args else { bail!("{span}: {}, such as cast(asset, Blueprint)", builtins::takes("cast")) };
             let value = self.expr(value)?;
             let class = self.expr(class)?;
             let Ty::Class(class) = class.ty else { bail!("{span}: cast() casts to a class, not {}", class.ty) };
@@ -3359,35 +4533,10 @@ impl<'a> Graph<'a> {
                 other => bail!("{span}: cast() takes an object or a class, not {other}"),
             }));
         }
-        if name == "implements" {
-            let [value, interface] = args else {
-                bail!("{span}: implements() takes an object and an interface, as in implements(thing, SomeInterface)")
-            };
-            let value = self.expr(value)?;
-            if !matches!(value.ty, Ty::Object(_) | Ty::Interface(_)) {
-                bail!("{span}: implements() takes an object, not {}", value.ty);
-            }
-            let value = self.as_object(value)?;
-            let interface = self.expr(interface)?;
-            match &interface.ty {
-                Ty::Class(class) if self.db().is_interface(class) => {}
-                Ty::Class(class) => bail!("{span}: {} is not an interface", short(class)),
-                other => bail!("{span}: implements() takes an interface, not {other}"),
-            }
-            let function = self.program.library(SYSTEM, "DoesImplementInterface")?;
-            return self.pure_call(function, vec![("TestObject", value), ("Interface", interface)], Ty::Bool).map(Some);
+        if matches!(name, "load" | "valid") {
+            return self.soft(name, args, span).map(Some);
         }
-        if name == "subsystem" {
-            let [class] = args else { bail!("{span}: subsystem() takes a subsystem's class") };
-            let class = self.expr(class)?;
-            let Ty::Class(class) = class.ty else { bail!("{span}: subsystem() takes a class, not {}", class.ty) };
-            if !SUBSYSTEMS.iter().any(|base| self.db().is_subclass(&class, base)) {
-                bail!("{span}: {} is not an engine or editor subsystem", short(&class));
-            }
-            let node = self.node("subsystem", NodeKind::Subsystem { class: class.clone() });
-            return Ok(Some(Value { source: Source::Pin(pin(&node, "ReturnValue")), ty: Ty::Object(class) }));
-        }
-        let [arg] = args else { bail!("{span}: {name}() takes one argument") };
+        let [arg] = args else { bail!("{span}: {}", builtins::takes(name)) };
         let value = self.expr(arg)?;
         let Some(conversion) = builtins::conversion(name, &value.ty) else {
             bail!("{span}: {name}() cannot convert {}", value.ty)
@@ -3399,7 +4548,12 @@ impl<'a> Graph<'a> {
             let allowed: &[&str] = if step.internal { &["internal"] } else { &[] };
             let function = self.program.library_in(step.class, step.function, allowed)?;
             let step_ret = function.ret.clone().unwrap_or_else(|| ret.clone());
-            value = self.pure_call(function, vec![(step.param, value)], step_ret)?;
+            let mut args = Vec::new();
+            if let (Some(param), Ty::Enum(path)) = (step.of_enum, &value.ty) {
+                args.push((param, Value { source: Source::Literal(path.clone()), ty: Ty::Object(ENUM.into()) }));
+            }
+            args.push((step.param, value));
+            value = self.pure_call(function, args, step_ret)?;
         }
         Ok(Some(Value { source: value.source, ty: ret }))
     }
@@ -3408,12 +4562,14 @@ impl<'a> Graph<'a> {
         let literal = |source: String, ty: Ty| Ok(Value { source: Source::Literal(source), ty });
         match &e.kind {
             ExprKind::Int(n) => literal(n.to_string(), Ty::Int),
+            ExprKind::UInt(n) => bail!("{}: {n} is above the greatest int64; only a uint64 field holds it", e.span),
             ExprKind::Float(n) => literal(n.to_string(), Ty::Float),
             ExprKind::Bool(b) => literal(b.to_string(), Ty::Bool),
             ExprKind::Str(s) => literal(s.clone(), Ty::Str),
             ExprKind::Null | ExprKind::EmptyArray => Ok(Value { source: Source::Nothing, ty: Ty::Null }),
-            ExprKind::ArrayLiteral(_) => bail!("{}: an array literal can only be assigned to an array variable", e.span),
+            ExprKind::ArrayLiteral(_) => bail!("{}: an array literal can only be assigned to an array or a set variable", e.span),
             ExprKind::MapLiteral(_) => bail!("{}: a map literal can only be a variable's default", e.span),
+            ExprKind::Named(name, _) => bail!("{}: only format() takes a value by name, as {name}: ...", e.span),
             ExprKind::Path(path) => bail!("{}: {path} is a path, which can only be given to a call that takes that asset or class, or a soft reference to it", e.span),
             ExprKind::If(cond, a, b) => self.choose(cond, a, b, e.span, None),
             ExprKind::Match(value, arms, otherwise) => self.match_expr(value, arms, otherwise, e.span, None),
@@ -3429,7 +4585,11 @@ impl<'a> Graph<'a> {
                         match fields.iter().find(|(f, _)| *f == param.name) {
                             Some((_, value)) => args.push(value.clone()),
                             None if param.optional => break,
-                            None => bail!("{}: {name} needs {}", e.span, param.name),
+                            // A field left out is zero, as with any other struct.
+                            None => match zero_expr(&param.ty, e.span) {
+                                Some(zero) => args.push(zero),
+                                None => bail!("{}: {name} needs {}", e.span, param.name),
+                            },
                         }
                     }
                     if let Some((field, _)) = fields.iter().find(|(f, _)| !function.params.iter().any(|p| p.name == *f)) {
@@ -3439,6 +4599,15 @@ impl<'a> Graph<'a> {
                         (_, Some(value)) => Ok(value),
                         _ => bail!("{}: {} returns nothing", e.span, function.name),
                     };
+                }
+                // A field a Make Struct node has no pin for can still be written out on a pin, as
+                // a Blueprint gives a value it doesn't compute, so a struct of values written out
+                // is that.
+                let settable = |db: &TypeDb, field: &str| db.field(&path, field).is_some() && !db.field_read_only(&path, field);
+                if fields.iter().any(|(field, _)| !settable(self.db(), field)) {
+                    if let Ok(text) = self::literal(e, &Ty::Struct(path.clone()), self.program) {
+                        return Ok(Value { source: Source::Literal(text), ty: Ty::Struct(path) });
+                    }
                 }
                 let mut values = Vec::new();
                 for (field, value) in fields {
@@ -3452,7 +4621,7 @@ impl<'a> Graph<'a> {
                     self.check(&v, &ty, value.span, field)?;
                     values.push((field.clone(), v.source));
                 }
-                let node = self.node("make", NodeKind::Make { r#struct: path.clone() });
+                let node = self.node("make", nodes::MAKE.handled(NodeKind::Make { r#struct: path.clone() }));
                 for (field, value) in values {
                     self.feed(value, pin(&node, &field));
                 }
@@ -3471,13 +4640,17 @@ impl<'a> Graph<'a> {
                 if index.ty != Ty::Int {
                     bail!("{}: an index is an int, not {}", e.span, index.ty);
                 }
-                let node = self.node("item", NodeKind::ArrayGet);
-                self.feed(array.source, pin(&node, "Array"));
-                self.feed(index.source, pin(&node, "Dimension 1"));
-                Ok(Value { source: Source::Pin(pin(&node, "Output")), ty: inner })
+                let node = self.node("item", nodes::ARRAY_GET.make(&[], &[]));
+                self.feed(array.source, pin(&node, nodes::ARRAY_GET.pin("Array")));
+                self.feed(index.source, pin(&node, nodes::ARRAY_GET.pin("Dimension 1")));
+                Ok(Value { source: Source::Pin(pin(&node, nodes::ARRAY_GET.pin("Output"))), ty: inner })
             }
             ExprKind::Name(name) => self.name(name, e.span),
             ExprKind::Member(object, field) => {
+                if let Some((ty, scope, class)) = self.self_member(object, field) {
+                    let node = self.node("get", nodes::GET.handled(NodeKind::Get { var: field.clone(), scope, class }));
+                    return Ok(Value { source: Source::Pin(pin(&node, field)), ty });
+                }
                 if let Some(path) = self.enum_name(object)? {
                     let value = enum_value(self.db(), &path, field, e.span)?;
                     return Ok(Value { source: Source::Literal(value), ty: Ty::Enum(path) });
@@ -3492,6 +4665,16 @@ impl<'a> Graph<'a> {
                 (_, Some(value)) => Ok(value),
                 (_, None) => bail!("{}: this returns nothing, so it can only be called as a statement", e.span),
             },
+            // A negative number written out is that number on the pin, as the editor writes it,
+            // not a subtraction from zero.
+            ExprKind::Unary(UnaryOp::Neg, operand) if matches!(operand.kind, ExprKind::Int(n) if n != i64::MIN) => {
+                let ExprKind::Int(n) = operand.kind else { unreachable!() };
+                literal((-n).to_string(), Ty::Int)
+            }
+            ExprKind::Unary(UnaryOp::Neg, operand) if matches!(operand.kind, ExprKind::Float(_)) => {
+                let ExprKind::Float(n) = operand.kind else { unreachable!() };
+                literal((-n).to_string(), Ty::Float)
+            }
             ExprKind::Unary(op, operand) => {
                 let value = self.expr(operand)?;
                 let Some(unary) = builtins::unary(*op, &value.ty) else {
@@ -3509,8 +4692,13 @@ impl<'a> Graph<'a> {
             }
             ExprKind::Binary(op, left, right) => {
                 let before = self.cursor.clone();
-                let mut a = self.expr(left)?;
-                let mut b = self.expr(right)?;
+                // A path compared is a class, as the pin's class picker gives it.
+                let side = |this: &mut Self, x: &Expr| match x.kind {
+                    ExprKind::Path(_) => this.arg(x, &Ty::Class(OBJECT.into())),
+                    _ => this.expr(x),
+                };
+                let mut a = side(self, left)?;
+                let mut b = side(self, right)?;
                 // A string written out stands for a name where it is compared with one.
                 if a.ty == Ty::Name && matches!(right.kind, ExprKind::Str(_)) {
                     b.ty = Ty::Name;
@@ -3533,13 +4721,16 @@ impl<'a> Graph<'a> {
                     // so either side may make one.
                     bail!("{}: {} cannot contain a call that does something or an `if`; split it into ifs", e.span, op.symbol());
                 }
-                // Two objects compare whatever their classes, and either may be none.
+                // Two objects compare whatever their classes, and either may be none. So do two
+                // classes.
                 let object = |t: &Ty| matches!(t, Ty::Object(_) | Ty::Null);
-                let on = if object(&a.ty) && object(&b.ty) {
-                    if a.ty == Ty::Null && b.ty == Ty::Null {
-                        bail!("{}: comparing none with none always gives the same answer", e.span);
-                    }
+                let class = |t: &Ty| matches!(t, Ty::Class(_) | Ty::Null);
+                let on = if a.ty == Ty::Null && b.ty == Ty::Null {
+                    bail!("{}: comparing none with none always gives the same answer", e.span);
+                } else if object(&a.ty) && object(&b.ty) {
                     Ty::Object(OBJECT.into())
+                } else if class(&a.ty) && class(&b.ty) {
+                    Ty::Class(OBJECT.into())
                 } else if a.ty != b.ty {
                     bail!("{}: {} {} {} mixes types; convert one side, as with float(), string() or name()", e.span, a.ty, op.symbol(), b.ty);
                 } else {
@@ -3585,7 +4776,7 @@ impl<'a> Graph<'a> {
             let Some(ty) = self.db().field(path, field) else {
                 bail!("{span}: {} has no field {field} that Blueprints can read", short(path));
             };
-            let node = self.node("break", NodeKind::Break { r#struct: path.clone() });
+            let node = self.node("break", nodes::BREAK.handled(NodeKind::Break { r#struct: path.clone() }));
             self.feed(object.source, pin(&node, short(path)));
             return Ok(Value { source: Source::Pin(pin(&node, field)), ty });
         }
@@ -3600,9 +4791,23 @@ impl<'a> Graph<'a> {
             bail!("{span}: {}", no_member(self.db(), class, field));
         };
         let owner = self.db().property_owner(class, field);
-        let node = self.node("get", NodeKind::Get { var: field.to_string(), scope: Scope::External, class: owner });
+        let node = self.node("get", nodes::GET.handled(NodeKind::Get { var: field.to_string(), scope: Scope::External, class: owner }));
         self.feed(object.source, pin(&node, "self"));
         Ok(Value { source: Source::Pin(pin(&node, field)), ty: p.ty })
+    }
+
+    /// `self.field`, where `field` is a member of this Blueprint or one it inherits: that member,
+    /// as its bare name is where no local or parameter has the name, with the type, scope and
+    /// owning class a get or a set of it takes.
+    fn self_member(&self, object: &Expr, field: &str) -> Option<(Ty, Scope, Option<String>)> {
+        if !matches!(&object.kind, ExprKind::Name(n) if n == "self") || self.program.class.is_none() {
+            return None;
+        }
+        if let Some(ty) = self.program.members.get(field) {
+            return Some((ty.clone(), Scope::SelfMember, None));
+        }
+        let p = self.db().property(&self.program.parent, field)?;
+        Some((p.ty, Scope::Inherited, self.db().property_owner(&self.program.parent, field)))
     }
 
     fn name(&mut self, name: &str, span: Span) -> Result<Value> {
@@ -3611,11 +4816,11 @@ impl<'a> Graph<'a> {
         }
         // An output is read from the local that holds it.
         if let Some((local, ty)) = self.output(name) {
-            let node = self.node("get", NodeKind::Get { var: local.clone(), scope: Scope::Local, class: None });
+            let node = self.node("get", nodes::GET.handled(NodeKind::Get { var: local.clone(), scope: Scope::Local, class: None }));
             return Ok(Value { source: Source::Pin(pin(&node, &local)), ty });
         }
         if let Some(ty) = self.local(name) {
-            let node = self.node("get", NodeKind::Get { var: name.to_string(), scope: Scope::Local, class: None });
+            let node = self.node("get", nodes::GET.handled(NodeKind::Get { var: name.to_string(), scope: Scope::Local, class: None }));
             return Ok(Value { source: Source::Pin(pin(&node, name)), ty });
         }
         if let Some(ty) = self.params.get(name) {
@@ -3626,20 +4831,20 @@ impl<'a> Graph<'a> {
             let Some(class) = self.program.class.clone() else {
                 bail!("{span}: a function library has no self");
             };
-            let node = self.node("self", NodeKind::SelfRef);
-            return Ok(Value { source: Source::Pin(pin(&node, "self")), ty: Ty::Object(class) });
+            let node = self.node("self", nodes::SELF.make(&[], &[]));
+            return Ok(Value { source: Source::Pin(pin(&node, nodes::SELF.pin("self"))), ty: Ty::Object(class) });
         }
         if self.program.dispatchers.contains_key(name) {
             bail!("{span}: {name} is a dispatcher, not a value; call {name}.broadcast()");
         }
         if let Some(ty) = self.program.members.get(name) {
             let ty = ty.clone();
-            let node = self.node("get", NodeKind::Get { var: name.to_string(), scope: Scope::SelfMember, class: None });
+            let node = self.node("get", nodes::GET.handled(NodeKind::Get { var: name.to_string(), scope: Scope::SelfMember, class: None }));
             return Ok(Value { source: Source::Pin(pin(&node, name)), ty });
         }
         if let Some(p) = self.db().property(&self.program.parent, name) {
             let class = self.db().property_owner(&self.program.parent, name);
-            let node = self.node("get", NodeKind::Get { var: name.to_string(), scope: Scope::Inherited, class });
+            let node = self.node("get", nodes::GET.handled(NodeKind::Get { var: name.to_string(), scope: Scope::Inherited, class }));
             return Ok(Value { source: Source::Pin(pin(&node, name)), ty: p.ty });
         }
         match self.program.class(name).map_err(|e| anyhow!("{span}: {e}"))? {
@@ -3694,6 +4899,7 @@ fn changed_in(body: &[Stmt], out: &mut Vec<Vec<String>>, changes: &dyn Fn(&str) 
             }
             ExprKind::Call(_, args, _) | ExprKind::ArrayLiteral(args) => args.iter().for_each(|a| expr(a, out, changes)),
             ExprKind::Make(_, fields) => fields.iter().for_each(|(_, v)| expr(v, out, changes)),
+            ExprKind::Named(_, v) => expr(v, out, changes),
             ExprKind::MapLiteral(entries) => entries.iter().for_each(|(k, v)| {
                 expr(k, out, changes);
                 expr(v, out, changes)
@@ -3714,7 +4920,8 @@ fn changed_in(body: &[Stmt], out: &mut Vec<Vec<String>>, changes: &dyn Fn(&str) 
     }
     for stmt in body {
         match stmt {
-            Stmt::Let { value, .. } => expr(value, out, changes),
+            Stmt::Let { value: Some(value), .. } => expr(value, out, changes),
+            Stmt::Let { value: None, .. } => {}
             Stmt::Assign { target, value, .. } => {
                 out.extend(read_path(target));
                 expr(target, out, changes);
@@ -3752,8 +4959,38 @@ fn changed_in(body: &[Stmt], out: &mut Vec<Vec<String>>, changes: &dyn Fn(&str) 
                 otherwise.iter().for_each(|body| changed_in(body, out, changes));
             }
             Stmt::Expr(e) => expr(e, out, changes),
+            Stmt::Comment(_) => {}
         }
     }
+}
+
+/// What a function takes, as an error names it: its parameters, and how many of them a call must
+/// give when it may leave some out.
+fn takes(names: &[String], required: usize) -> String {
+    let params = names.join(", ");
+    match required {
+        r if r == names.len() => format!("({params})"),
+        0 => format!("({params}), none of which are required"),
+        1 => format!("({params}), of which 1 is required"),
+        r => format!("({params}), of which {r} are required"),
+    }
+}
+
+/// Two types as an error names them: by their short names, or by their paths where those are the
+/// same, as a mod's class may share its name with the game's.
+fn told_apart(a: &Ty, b: &Ty) -> (String, String) {
+    let (short_a, short_b) = (a.to_string(), b.to_string());
+    if short_a != short_b || a == b {
+        return (short_a, short_b);
+    }
+    let full = |t: &Ty| match t {
+        Ty::Object(p) | Ty::Interface(p) | Ty::Struct(p) | Ty::Enum(p) => p.clone(),
+        Ty::Class(p) => format!("class of {p}"),
+        Ty::SoftObject(p) => format!("soft reference to {p}"),
+        Ty::SoftClass(p) => format!("soft reference to class of {p}"),
+        other => other.to_string(),
+    };
+    (full(a), full(b))
 }
 
 #[cfg(test)]
@@ -3779,6 +5016,142 @@ pub(crate) mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_setting_is_set_on_the_blueprint_before_the_compile_copies_it() {
+        let src = "blueprint W : UserWidget at /Game/W\nsetting bCanCallInitializedWithoutPlayerContext = true\n";
+        let doc = compile(src).unwrap();
+        let at = doc.ops.iter().position(|op| matches!(op, Op::Setting { name, value } if name == "bCanCallInitializedWithoutPlayerContext" && value == "true"));
+        let compiled = doc.ops.iter().position(|op| matches!(op, Op::Compile));
+        assert!(at.is_some_and(|a| compiled.is_some_and(|c| a < c)), "{:?}", doc.ops);
+        // An actor's Blueprint is not a widget Blueprint, so it has no such setting.
+        let err = compile(&format!("{HEADER}setting bCanCallInitializedWithoutPlayerContext = true\n")).unwrap_err();
+        assert!(err.to_string().contains("no setting bCanCallInitializedWithoutPlayerContext"), "{err}");
+    }
+
+    #[test]
+    fn a_readonly_var_is_set_by_no_graph() {
+        let doc = compile(&format!("{HEADER}readonly var Limit: int = 3\nfn Read() -> int {{\n    return Limit\n}}\n")).unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Variable { name, read_only: true, .. } if name == "Limit")), "{:?}", doc.ops);
+        let err = compile(&format!("{HEADER}readonly var Limit: int\nfn Raise() {{\n    Limit = 4\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("Limit is read-only"), "{err}");
+    }
+
+    #[test]
+    fn a_local_declared_with_no_value_is_set_by_nothing() {
+        let doc = compile(&format!("{HEADER}fn Where() -> Vector {{\n    let at: Vector\n    return at\n}}\n")).unwrap();
+        let ops = format!("{:?}", doc.ops);
+        assert!(!ops.contains("MakeVector"), "{ops}");
+        assert!(!doc.ops.iter().any(|op| matches!(op, Op::Node { kind: NodeKind::Set { var, .. }, .. } if var == "at")), "{ops}");
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Function { name, locals, .. } if name == "Where" && locals.iter().any(|l| l.name == "at"))), "{ops}");
+        let err = compile(&format!("{HEADER}fn F() {{\n    let at: Vector\n    let at: Rotator\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("at is already a Vector"), "{err}");
+    }
+
+    #[test]
+    fn a_canvas_is_the_root_canvas_with_nothing_on_it() {
+        let header = "blueprint W : UserWidget at /Game/W\n";
+        let doc = compile(&format!("{header}canvas\n")).unwrap();
+        assert!(doc.ops.contains(&Op::Canvas), "{:?}", doc.ops);
+        let err = compile(&format!("{header}canvas\nwidget Title: TextBlock\n")).unwrap_err();
+        assert!(err.to_string().contains("Title, with no place, cannot be the root too"), "{err}");
+        let err = compile(&format!("{HEADER}canvas\n")).unwrap_err();
+        assert!(err.to_string().contains("only a widget Blueprint"), "{err}");
+    }
+
+    #[test]
+    fn an_empty_set_or_map_is_written_as_the_engine_writes_one() {
+        let doc = compile(&format!("{HEADER}var Kinds: set<name> = []\nvar Counts: map<name, int> = {{}}\nvar Items: array<int> = []\n")).unwrap();
+        let default = |wanted: &str| doc.ops.iter().find_map(|op| match op {
+            Op::Variable { name, default, .. } if name == wanted => Some(default.clone()),
+            _ => None,
+        });
+        assert_eq!(default("Kinds"), Some(Some("()".to_string())));
+        assert_eq!(default("Counts"), Some(Some("()".to_string())));
+        assert_eq!(default("Items"), Some(Some(String::new())));
+    }
+
+    #[test]
+    fn a_const_ref_parameter_is_marked_and_takes_any_value() {
+        let shown = |src: &str| compile(&format!("{HEADER}fn Show(v: const ref string, xs: ref array<int>) {{\n}}\n{src}"));
+        let doc = shown("fn F() {\n    Show(\"shown\", [])\n}\n").unwrap_err();
+        assert!(doc.to_string().contains("xs is passed by reference"), "{doc}");
+        let doc = shown("var Xs: array<int>\nfn F() {\n    Show(\"shown\", Xs)\n}\n").unwrap();
+        let param = |wanted: &str| doc.ops.iter().find_map(|op| match op {
+            Op::Function { name, params, .. } if name == "Show" => params.iter().find(|p| p.name == wanted).map(|p| (p.by_ref, p.constant)),
+            _ => None,
+        });
+        assert_eq!(param("v"), Some((true, true)));
+        assert_eq!(param("xs"), Some((true, false)));
+        // The function may not change it.
+        let err = compile(&format!("{HEADER}fn Show(v: const ref string) {{\n    v = \"hidden\"\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("v is a parameter and cannot be assigned"), "{err}");
+        let err = compile(&format!("{HEADER}fn Push(xs: ref array<int>) {{\n}}\nfn Show(xs: const ref array<int>) {{\n    Push(xs)\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("xs is a const ref"), "{err}");
+        let err = compile(&format!("{HEADER}fn Show(out v: const ref int) {{\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("cannot be const ref"), "{err}");
+        // Anywhere else const is a name.
+        compile(&format!("{HEADER}fn Show(const: int) -> int {{\n    return const\n}}\n")).unwrap();
+    }
+
+    #[test]
+    fn a_transient_var_is_one_whose_value_is_never_saved() {
+        let doc = compile(&format!("{HEADER}transient var Cache: int = 3\nspawn readonly transient var Owner: int\nvar Kept: int\nfn Raise() {{\n    Cache = 4\n}}\n")).unwrap_err();
+        assert!(doc.to_string().contains("Owner is given at spawn"), "{doc}");
+        let doc = compile(&format!("{HEADER}transient var Cache: int = 3\neditable spawn readonly transient var Owner: int\nvar Kept: int\nfn Raise() {{\n    Cache = 4\n}}\n")).unwrap();
+        let transient = |wanted: &str| doc.ops.iter().find_map(|op| match op {
+            Op::Variable { name, transient, .. } if name == wanted => Some(*transient),
+            _ => None,
+        });
+        assert_eq!(transient("Cache"), Some(true));
+        assert_eq!(transient("Owner"), Some(true));
+        assert_eq!(transient("Kept"), Some(false));
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Variable { name, read_only: true, expose_on_spawn: true, .. } if name == "Owner")), "{:?}", doc.ops);
+        // It comes after readonly.
+        let err = compile(&format!("{HEADER}transient readonly var Cache: int\n")).unwrap_err();
+        assert!(err.to_string().contains("write readonly first, then transient"), "{err}");
+        // Anywhere else it is a name.
+        compile(&format!("{HEADER}var transient: int\nfn Read() -> int {{\n    return transient\n}}\n")).unwrap();
+    }
+
+    #[test]
+    fn a_widget_binds_a_field_its_class_makes_bindable_to_a_pure_function_or_a_variable() {
+        let src = |rest: &str| format!("blueprint W : UserWidget at /Game/W\nvar Shown: ESlateVisibility\n{rest}\npure fn IsShown() -> ESlateVisibility {{\n    return Shown\n}}\nfn Show() -> ESlateVisibility {{\n    return Shown\n}}\n");
+        let doc = compile(&src("widget Go: Button bind(Visibility: IsShown)")).unwrap();
+        let bound = doc.ops.iter().position(|op| matches!(op, Op::WidgetBinding { widget, field, path } if widget == "Go" && field == "Visibility" && path == &["IsShown"]));
+        let declared = doc.ops.iter().position(|op| matches!(op, Op::Function { name, .. } if name == "IsShown"));
+        assert!(bound.is_some_and(|b| declared.is_some_and(|d| d < b)), "{:?}", doc.ops);
+        compile(&src("widget Go: Button bind(Visibility: Shown)")).unwrap();
+        let err = compile(&src("widget Go: Button bind(Visibility: Show)")).unwrap_err();
+        assert!(err.to_string().contains("must be a pure function"), "{err}");
+        let err = compile(&src("widget Go: Button bind(Visible: IsShown)")).unwrap_err();
+        assert!(err.to_string().contains("has no field Visible that can be bound"), "{err}");
+        let err = compile(&src("widget Go: Button bind(Visibility: Hidden)")).unwrap_err();
+        assert!(err.to_string().contains("neither a function nor a variable"), "{err}");
+    }
+
+
+    #[test]
+    fn a_widget_binds_an_event_its_class_makes_bindable_to_a_function_with_its_signature() {
+        let src = |bind: &str| format!("blueprint W : UserWidget at /Game/W\nwidget Go: Border bind(OnMouseButtonDownEvent: {bind})\nvar Down: bool\nfn Pressed(X: int, Why: const ref string) -> bool {{\n    return true\n}}\nfn Other() {{\n}}\n");
+        let doc = compile(&src("Pressed")).unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::WidgetBinding { widget, field, path } if widget == "Go" && field == "OnMouseButtonDownEvent" && path == &["Pressed"])), "{:?}", doc.ops);
+        let err = compile(&src("Other")).unwrap_err();
+        assert!(err.to_string().contains("Other is fn(), and a function bound to OnMouseButtonDownEvent must be fn(X: int, Why: ref string) -> bool"), "{err}");
+        let err = compile(&src("Down")).unwrap_err();
+        assert!(err.to_string().contains("is an event, so it binds to a function of this Blueprint"), "{err}");
+    }
+
+    #[test]
+    fn a_component_hangs_under_a_scene_component_declared_before_it() {
+        let doc = compile(&format!("{HEADER}component Arm: SceneComponent\ncomponent Hand: SceneComponent in Arm\n")).unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Component { name, parent: Some(p), .. } if name == "Hand" && p == "Arm")), "{:?}", doc.ops);
+        let err = compile(&format!("{HEADER}component Hand: SceneComponent in Arm\ncomponent Arm: SceneComponent\n")).unwrap_err();
+        assert!(err.to_string().contains("not a component declared before it"), "{err}");
+        // A scene component the parent class makes is a place to hang one too.
+        let doc = compile("blueprint B : /Game/Lib/BP_Pivoted.BP_Pivoted_C at /Game/B\ncomponent Hand: SceneComponent in Pivot\n").unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Component { name, parent: Some(p), .. } if name == "Hand" && p == "Pivot")), "{:?}", doc.ops);
     }
 
     #[test]
@@ -3816,6 +5189,28 @@ pub(crate) mod tests {
     fn a_static_call_takes_its_output_type_from_the_class_argument() {
         let src = format!("{HEADER}fn F() {{\n let a = GameplayStatics.GetActorOfClass(Actor)\n a.K2_DestroyActor()\n}}\n");
         compile(&src).unwrap();
+    }
+
+    #[test]
+    fn a_static_call_takes_its_output_type_from_the_object_argument() {
+        // Get Class of an actor is a class of Actor, as the editor retypes its output from the
+        // object wired to it, so it goes where only a class of Actor does.
+        let src = format!("{HEADER}var Classes: array<class<Actor>>\nvar Who: Actor\nvar Found: int = 0\nfn F() {{\n Found = Classes.Find(GameplayStatics.GetObjectClass(Who))\n}}\n");
+        compile(&src).unwrap();
+    }
+
+    #[test]
+    fn an_object_argument_of_a_base_class_gives_the_base_class() {
+        let src = format!("{HEADER}var Classes: array<class<Actor>>\nvar What: Object\nvar Found: int = 0\nfn F() {{\n Found = Classes.Find(GameplayStatics.GetObjectClass(What))\n}}\n");
+        let err = compile(&src).unwrap_err();
+        assert!(err.to_string().contains("ItemToFind is class of Actor, but the value is class of Object"), "{err}");
+    }
+
+    #[test]
+    fn a_class_of_a_base_class_does_not_go_where_a_class_of_a_child_is_taken() {
+        let src = format!("{HEADER}var Classes: array<class<Actor>>\nvar Picked: class<Object>\nvar Found: int = 0\nfn F() {{\n Found = Classes.Find(Picked)\n}}\n");
+        let err = compile(&src).unwrap_err();
+        assert!(err.to_string().contains("ItemToFind is class of Actor, but the value is class of Object"), "{err}");
     }
 
     #[test]
@@ -3879,6 +5274,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_native_property_is_given_by_name_only_where_its_class_exposes_it_on_spawn() {
+        let given = |field: &str, value: &str| {
+            compile(&format!("{HEADER}fn F(shown: Widget) -> DragDropOperation {{\n    return create_drag_drop(DragDropOperation, {field}: {value})\n}}\n"))
+        };
+        let doc = given("DefaultDragVisual", "shown").unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Node { kind, .. } if nodes::CREATE_DRAG_DROP_NODE.made_by(kind))));
+        given("Payload", "self").unwrap();
+        let err = given("OnDrop", "self").unwrap_err().to_string();
+        assert!(err.contains("OnDrop is a dispatcher of DragDropOperation, not a property it exposes on spawn"), "{err}");
+    }
+
+    #[test]
+    fn a_property_of_a_dump_that_does_not_mark_expose_on_spawn_is_let_through() {
+        let types = r#"{"classes": {"/Script/CoreUObject.Object": {}, "/Script/UMG.DragDropOperation": {"super": "/Script/CoreUObject.Object", "properties": {"Tag": {"type": "string"}}}}}"#;
+        let db = TypeDb::parse(types).unwrap();
+        assert_eq!(db.editable_property("/Script/UMG.DragDropOperation", "Tag").unwrap().exposed, None);
+        let marked = types.replacen('{', r#"{"marks_expose_on_spawn": true, "#, 1);
+        let db = TypeDb::parse(&marked).unwrap();
+        assert_eq!(db.editable_property("/Script/UMG.DragDropOperation", "Tag").unwrap().exposed, Some(false));
+    }
+
+    #[test]
     fn a_class_written_by_path_is_checked_when_known() {
         let wrong = compile(&format!("{HEADER}var K: class<Actor> = /Game/Lib/Copies.Copies_C\n")).unwrap_err().to_string();
         assert!(wrong.contains("Copies_C is not a Actor"), "{wrong}");
@@ -3916,6 +5333,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_const_ref_of_a_dispatcher_or_a_custom_event_is_built_as_one_and_passed_as_a_value() {
+        let src = format!("{HEADER}var Size: Vector2D\ndispatcher Ready(Where: const ref Vector2D)\nevent Placed(Where: const ref Vector2D) {{\n    Size = Where\n}}\nfn Wire() {{\n    Ready.bind(Placed)\n    Ready.broadcast(Size)\n    Placed(Size)\n}}\n");
+        let doc = compile(&src).unwrap();
+        let const_ref = |p: &Param| p.by_ref && p.constant;
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Dispatcher { name, params, .. } if name == "Ready" && params.iter().all(const_ref))));
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Node { kind: NodeKind::CustomEvent { name, params }, .. } if name == "Placed" && params.iter().all(const_ref))));
+        // Bound to a dispatcher that passes it as a value, it is not passed the same way.
+        let err = compile(&format!("{HEADER}dispatcher Ready(Where: Vector2D)\nevent Placed(Where: const ref Vector2D) {{\n}}\nfn Wire() {{\n    Ready.bind(Placed)\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("passed the same way"), "{err}");
+        let err = compile(&format!("{HEADER}dispatcher Ready(Where: ref Vector2D)\n")).unwrap_err();
+        assert!(err.to_string().contains("cannot be ref"), "{err}");
+    }
+
+    #[test]
     fn a_labelled_break_and_continue_leave_or_go_on_with_the_loop_they_name() {
         let src = format!("{HEADER}fn F(n: int) -> int {{\n    let hits = 0\n    outer: for i in 1..n {{\n        inner: for j in 1..n {{\n            if j > i {{\n                continue outer\n            }}\n            if i * j > 50 {{\n                break outer\n            }}\n            if j == 3 {{\n                break inner\n            }}\n            hits += 1\n        }}\n    }}\n    return hits\n}}\n");
         compile(&src).unwrap();
@@ -3942,6 +5373,30 @@ pub(crate) mod tests {
         compile_together(&[heir, owner]).unwrap_err();
         let err = compile(&format!("{HEADER}private editable var X: int\n")).unwrap_err().to_string();
         assert!(err.contains("expected 'fn'"), "{err}");
+    }
+
+    #[test]
+    fn a_negative_number_written_out_is_that_number_on_the_pin() {
+        let json = compile(&format!("{HEADER}fn F(x: float) -> float {{\n    return x * -1.5\n}}\nfn G() -> int {{\n    return -3\n}}\n")).unwrap().to_json();
+        assert!(json.contains(r#""value":"-1.5""#), "{json}");
+        assert!(json.contains(r#""value":"-3""#), "{json}");
+        assert!(!json.contains("Subtract_"), "{json}");
+    }
+
+    #[test]
+    fn a_set_written_out_fills_a_set_where_it_is_passed_and_assigned() {
+        let json = compile(&format!("{HEADER}fn Take(s: set<int>) {{\n}}\nfn F() {{\n    Take([1, 2])\n    let s: set<int> = [3]\n    Take(s)\n}}\n")).unwrap().to_json();
+        assert!(json.contains("Loom_Set"), "a local of its own: {json}");
+        assert!(json.contains("Set_Add"), "filled an item at a time: {json}");
+        assert!(json.contains("Set_Clear"), "emptied first: {json}");
+    }
+
+    #[test]
+    fn a_mismatch_of_two_types_of_one_name_names_both_by_path() {
+        let (a, b) = told_apart(&Ty::Object("/Game/UI/W.W_C".into()), &Ty::Object("/Game/Mods/X/W.W_C".into()));
+        assert_eq!((a.as_str(), b.as_str()), ("/Game/UI/W.W_C", "/Game/Mods/X/W.W_C"));
+        let (a, b) = told_apart(&Ty::Int, &Ty::Str);
+        assert_eq!((a.as_str(), b.as_str()), ("int", "string"));
     }
 
     #[test]
@@ -4048,6 +5503,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_float32_is_a_float_held_in_32_bits() {
+        let src = format!("{HEADER}var Rate: float32 = 0.5\nvar Rates: array<float32>\nfn Half(x: float32) -> float32 {{\n return x * Rate\n}}\nfn Whole(x: float) -> float {{\n let kept: float32 = x\n return Half(kept)\n}}\n");
+        let doc = compile(&src).unwrap_or_else(|e| panic!("{e}"));
+        let ty = |name: &str| doc.ops.iter().find_map(|op| match op {
+            Op::Variable { name: n, ty, .. } if n == name => Some(ty.clone()),
+            _ => None,
+        });
+        assert_eq!(ty("Rate"), Some(crate::ops::Type::Float32));
+        assert_eq!(ty("Rates"), Some(crate::ops::Type::Array(Box::new(crate::ops::Type::Float32))));
+        let sig = |name: &str| doc.ops.iter().find_map(|op| match op {
+            Op::Function { name: n, params, returns, .. } if n == name => Some((params[0].ty.clone(), returns[0].ty.clone())),
+            _ => None,
+        });
+        assert_eq!(sig("Half"), Some((crate::ops::Type::Float32, crate::ops::Type::Float32)));
+        assert_eq!(sig("Whole"), Some((crate::ops::Type::Float, crate::ops::Type::Float)));
+        let kept = doc.ops.iter().find_map(|op| match op {
+            Op::Function { name, locals, .. } if name == "Whole" => locals.iter().find(|l| l.name == "kept").map(|l| l.ty.clone()),
+            _ => None,
+        });
+        assert_eq!(kept, Some(crate::ops::Type::Float32));
+    }
+
+    #[test]
     fn a_library_function_is_called_on_its_class() {
         let src = format!("{HEADER}var Xs: array<int>\nfn F() {{\n L.Push(Xs, 1)\n}}\n");
         let doc = compile_with_library(&src).unwrap();
@@ -4067,6 +5545,7 @@ pub(crate) mod tests {
         assert!(by_ref, "xs is passed by reference");
         let err = compile_with_library(&format!("{HEADER}fn F() {{\n L.Push([1], 2)\n}}\n")).unwrap_err();
         assert!(err.to_string().contains("must be a variable"), "{err}");
+        compile_with_library(&format!("{HEADER}var Data: LODMappingData\nfn F() {{\n L.Push(Data.Mapping, 2)\n}}\n")).unwrap();
     }
 
     #[test]
@@ -4080,6 +5559,145 @@ pub(crate) mod tests {
         assert_eq!(local.ty.to_string(), "class:/Script/Engine.Actor", "the local has the value's type, not the parameter's");
         let written = doc.ops.iter().any(|op| matches!(op, Op::Default { pin, .. } if pin.pin == "Class"));
         assert!(!written, "nothing is written on the conversion's pin");
+    }
+
+    #[test]
+    fn a_struct_of_numbers_is_written_with_every_field() {
+        // Unreal reads a LinearColor's text only with all four fields, so B is written as its zero.
+        let doc = compile(&format!("{HEADER}var Ink: LinearColor = LinearColor(R: 1.0, G: 0.5, A: 1.0)\n")).unwrap();
+        let default = doc.ops.iter().find_map(|op| match op {
+            Op::Variable { default: Some(d), .. } => Some(d.clone()),
+            _ => None,
+        });
+        let default = default.expect("Ink has a default");
+        assert!(default.starts_with("(R=") && default.contains(",B=0") && default.contains("A="), "{default}");
+    }
+
+    #[test]
+    fn a_field_of_a_read_only_property_is_set_where_it_lies() {
+        // The property can't be put back whole, so a Set Members node is wired to its getter, as
+        // a Blueprint may do and the engine only warns of.
+        let doc = compile(&format!("{HEADER}fn F(a: Agent) {{\n a.State.Title = \"x\"\n}}\n")).unwrap();
+        let set_fields = doc.ops.iter().find_map(|op| match op {
+            Op::Node { id, kind: NodeKind::SetFields { fields, .. }, .. } if fields == &["Title".to_string()] => Some(id.clone()),
+            _ => None,
+        });
+        let set_fields = set_fields.expect("a Set Members node");
+        let from = links_into(&doc, &set_fields, "StructRef");
+        let getter = doc.ops.iter().any(|op| matches!(op, Op::Node { id, kind: NodeKind::Get { var, .. }, .. } if var == "State" && from.iter().any(|f| f.starts_with(&format!("{id}.")))));
+        assert!(getter, "StructRef is wired to the getter of State: {from:?}");
+        let put_back = doc.ops.iter().any(|op| matches!(op, Op::Node { kind: NodeKind::Set { var, .. }, .. } if var == "State"));
+        assert!(!put_back, "State is not set whole");
+
+        let err = compile(&format!("{HEADER}fn F(a: Agent) {{\n a.Size.X = 1.0\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("X lies in a read-only Vector2D"), "{err}");
+    }
+
+    #[test]
+    fn a_struct_of_fields_no_make_node_sets_is_written_on_the_pin() {
+        // Cell's fields are hidden from Make Struct, so the value goes on the pin, as a
+        // Blueprint's constant does.
+        let doc = compile(&format!("{HEADER}var C: Cell\nfn F() {{\n C = Cell(Cost: 2.0)\n}}\n")).unwrap();
+        let written = doc.ops.iter().any(|op| matches!(op, Op::Default { pin, value } if pin.pin == "C" && value.contains("Cost=2")));
+        assert!(written, "{:?}", doc.ops);
+        let err = compile(&format!("{HEADER}var C: Cell\nfn F(x: float) {{\n C = Cell(Cost: x)\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("has no field Cost that Blueprints can set"), "{err}");
+    }
+
+    #[test]
+    fn a_field_left_out_of_a_struct_its_function_makes_is_zero() {
+        let doc = compile(&format!("{HEADER}fn F() -> Vector2D {{\n return Vector2D(X: 0.5)\n}}\n")).unwrap();
+        let zero = doc.ops.iter().any(|op| matches!(op, Op::Default { pin, value } if pin.pin == "Y" && value.starts_with('0')));
+        assert!(zero, "{:?}", doc.ops);
+    }
+
+    #[test]
+    fn an_object_field_left_out_of_a_struct_its_function_makes_is_none() {
+        // A Make node's object pin left unset is none.
+        compile(&format!("{HEADER}fn F() -> Badge {{\n return Badge(Size: 2.0)\n}}\n")).unwrap();
+    }
+
+    #[test]
+    fn a_vector2d_goes_where_slates_stand_in_for_one_is_expected() {
+        // The engine converts a Vector2D to a DeprecateSlateVector2D and back.
+        compile(&format!("{HEADER}fn F(a: Agent) {{\n a.Extent = Vector2D(X: 1.0, Y: 2.0)\n}}\n")).unwrap();
+        let err = compile(&format!("{HEADER}fn F(a: Agent) {{\n a.Extent = Vector(X: 1.0)\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("but the value is Vector"), "{err}");
+    }
+
+    #[test]
+    fn a_call_a_blueprint_may_hold_outside_the_palette_compiles() {
+        // The compiler builds a call of the sets of a property by its name, though the palette
+        // does not offer them, but refuses a call of an event that isn't Blueprint callable.
+        let err = compile(&format!("{HEADER}fn F() {{\n ReceiveTick(1.0)\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("ReceiveTick is an event, not something to call"), "{err}");
+        compile(&format!("{HEADER}fn F(a: Actor) {{\n KismetSystemLibrary.SetObjectPropertyByName(a, \"Owner\", a)\n}}\n")).unwrap();
+        // Any other internal function is still refused.
+        let err = compile(&format!("{HEADER}fn F(a: Actor) {{\n GameplayStatics.FinishSpawningActor(a, Transform())\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("internal to the engine"), "{err}");
+    }
+
+    #[test]
+    fn a_whole_number_written_out_for_a_byte_is_that_byte() {
+        let doc = compile(&format!("{HEADER}fn F() -> int {{\n return int(KismetSystemLibrary.MakeLiteralByte(3))\n}}\n")).unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Default { pin, value } if pin.pin == "Value" && value == "3")), "{:?}", doc.ops);
+        let err = compile(&format!("{HEADER}fn F() -> int {{\n return int(KismetSystemLibrary.MakeLiteralByte(300))\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("300 is not a byte"), "{err}");
+    }
+
+    #[test]
+    fn a_read_only_property_is_not_passed_by_reference() {
+        // The compiler refuses it: the function could change what Blueprints may only read.
+        let err = compile(&format!("{HEADER}fn F(a: Agent) {{\n KismetArrayLibrary.SortNameArray(a.Names, false, false, EArraySortOrder.Ascending)\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("Names is read-only, so it can't be passed to TargetArray"), "{err}");
+    }
+
+    #[test]
+    fn a_field_of_an_objects_struct_property_is_set_where_it_lies() {
+        // As a Blueprint sets one: a Set Members node wired to the property, not a copy put back.
+        let doc = compile(&format!("{HEADER}fn F(a: Agent) {{\n a.Look.Title = \"x\"\n}}\n")).unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Node { kind: NodeKind::SetFields { .. }, .. })), "{:?}", doc.ops);
+        let put_back = doc.ops.iter().any(|op| matches!(op, Op::Node { kind: NodeKind::Set { var, .. }, .. } if var == "Look"));
+        assert!(!put_back, "Look is not set whole");
+    }
+
+    #[test]
+    fn the_construction_script_is_the_blueprints_own_function() {
+        // The editor never places it as an event: every actor Blueprint has its graph.
+        let doc = compile(&format!("{HEADER}on UserConstructionScript {{\n K2_DestroyActor()\n}}\n")).unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Function { name, overrides: Some(o), .. } if name == "UserConstructionScript" && o == "/Script/Engine.Actor")), "{:?}", doc.ops);
+        assert!(!doc.ops.iter().any(|op| matches!(op, Op::Node { kind: NodeKind::Event { .. }, .. })), "{:?}", doc.ops);
+    }
+
+    #[test]
+    fn classes_compare_whatever_their_classes_and_with_none() {
+        let doc = compile(&format!("{HEADER}fn F(c: class<Actor>) -> bool {{\n return c != none && c == /Script/Engine.Actor\n}}\n")).unwrap();
+        for function in ["NotEqual_ClassClass", "EqualEqual_ClassClass"] {
+            assert!(doc.ops.iter().any(|op| matches!(op, Op::Node { kind: NodeKind::Call { function: f }, .. } if f.ends_with(function))), "{function}: {:?}", doc.ops);
+        }
+    }
+
+    #[test]
+    fn a_generic_struct_parameter_takes_any_struct() {
+        compile(&format!("{HEADER}fn F(a: Agent) {{\n KismetSystemLibrary.SetStructurePropertyByName(a, \"Look\", Trait(Title: \"x\"))\n}}\n")).unwrap();
+    }
+
+    #[test]
+    fn a_struct_and_an_enum_named_by_their_paths_are_made_and_called_by_them() {
+        let doc = compile(&format!(
+            "{HEADER}fn F(n: int) -> /Script/Test.Trait {{\n let empty = /Script/Test.Trait()\n let side = /Script/Test.ESide(n)\n if side == `/Script/Test.ESide`.Closed {{\n  return empty\n }}\n return /Script/Test.Trait(Title: \"x\", Side: side)\n}}\n"
+        ))
+        .unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Node { kind: NodeKind::Make { r#struct }, .. } if r#struct == "/Script/Test.Trait")), "{:?}", doc.ops);
+    }
+
+    #[test]
+    fn a_key_is_written_by_its_name_alone() {
+        // Unreal reads a key's text as its name, so `(KeyName=F8)` would be a key named "(".
+        let src = format!("{HEADER}var Hotkey: Key = \"F9\"\nfn F() -> bool {{\n return GameplayStatics.GetPlayerController(0).IsInputKeyDown(\"F8\")\n}}\n");
+        let doc = compile(&src).unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Variable { default: Some(d), .. } if d == "F9")), "{:?}", doc.ops);
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Default { pin, value } if pin.pin == "Key" && value == "F8")), "{:?}", doc.ops);
     }
 
     #[test]
@@ -4247,8 +5865,9 @@ pub(crate) mod tests {
         assert!(err.to_string().contains("Object has no function OnEvaluate"), "{err}");
 
         let wrong = |body: &str| compile(&format!("{HEADER}fn F(thing: Object) -> bool {{\n {body}\n}}\n")).unwrap_err().to_string();
-        assert!(wrong("return implements(thing, Actor)").contains("Actor is not an interface"));
-        assert!(wrong("return implements(1, MovieSceneEasingFunction)").contains("takes an object"));
+        // Whether an object implements an interface is the library's own function.
+        compile(&format!("{HEADER}fn F(thing: Object) -> bool {{\n return KismetSystemLibrary.DoesImplementInterface(thing, MovieSceneEasingFunction)\n}}\n")).unwrap();
+        assert!(wrong("return implements(thing, MovieSceneEasingFunction)").contains("implements"));
     }
 
     #[test]
@@ -4258,7 +5877,8 @@ pub(crate) mod tests {
             .ops
             .iter()
             .find_map(|op| match op {
-                Op::Node { id, kind: NodeKind::Cast { class }, .. } if class == "/Script/Engine.Actor" => Some(id.clone()),
+                Op::Node { id, kind: kind @ NodeKind::Generic { properties, .. }, .. }
+                    if nodes::CAST.made_by(kind) && properties.get("TargetType").is_some_and(|c| c == "/Script/Engine.Actor") => Some(id.clone()),
                 _ => None,
             })
             .unwrap();
@@ -4270,20 +5890,204 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_string_written_out_stands_for_a_text() {
+        let doc = compile(&format!("{HEADER}var Label: text\nfn F() {{\n Label = \"Say \\\"hi\\\"\"\n Label = \"\"\n}}\n")).unwrap();
+        let written: Vec<&str> = doc.ops.iter().filter_map(|op| match op {
+            Op::Default { pin, value } if pin.pin == "Label" => Some(value.as_str()),
+            _ => None,
+        }).collect();
+        assert_eq!(written, ["INVTEXT(\"Say \\\"hi\\\"\")", ""]);
+    }
+
+    #[test]
+    fn a_localized_text_and_a_string_tables_are_written_as_the_engine_writes_them() {
+        let src = format!(
+            "{HEADER}var Label: text = nsloctext(\"Menu\", \"Greet\", \"Say \\\"hi\\\"\")\nvar Plain: text = \"Hi\"\n\
+             fn F() {{\n Label = loctable(\"/Game/UI/ST_Menu.ST_Menu\", \"Title\")\n let held = nsloctext(\"Menu\", \"Bye\", \"Bye\")\n Label = held\n}}\n"
+        );
+        let doc = compile(&src).unwrap();
+        let ops = ops_text(&doc);
+        assert!(ops.contains(r#"NSLOCTEXT(\"Menu\", \"Greet\", \"Say \\\"hi\\\"\")"#), "{ops}");
+        assert!(ops.contains(r#"INVTEXT(\"Hi\")"#), "{ops}");
+        let pins: Vec<&str> = doc.ops.iter().filter_map(|op| match op {
+            Op::Default { value, .. } if value.contains("TEXT(") || value.contains("LOCTABLE(") => Some(value.as_str()),
+            _ => None,
+        }).collect();
+        assert!(pins.contains(&"LOCTABLE(\"/Game/UI/ST_Menu.ST_Menu\", \"Title\")"), "{pins:?}");
+        assert!(pins.contains(&"NSLOCTEXT(\"Menu\", \"Bye\", \"Bye\")"), "{pins:?}");
+
+        // A localized pattern names format()'s values by its source string.
+        let doc = compile(&format!("{HEADER}fn F() -> text {{\n return format(nsloctext(\"\", \"K\", \"{{A}} left\"), A: 1)\n}}\n")).unwrap();
+        assert!(ops_text(&doc).contains(r#"{"pin":"Format","value":"NSLOCTEXT(\"\", \"K\", \"{A} left\")"}"#), "{}", ops_text(&doc));
+
+        let err = compile(&format!("{HEADER}var Ns: string\nfn F() -> text {{\n return nsloctext(Ns, \"K\", \"S\")\n}}\n")).unwrap_err();
+        assert!(err.to_string().contains("each written out"), "{err}");
+    }
+
+    #[test]
+    fn an_input_key_handler_is_an_input_key_node_running_its_function() {
+        let src = format!(
+            "{HEADER}var Copied: int\n\
+             on InputKey(InputKey: \"V\", bControl: true).Pressed(key: Key) {{\n Copied += 1\n}}\n\
+             on InputKey(InputKey: \"V\", bControl: true).Released {{\n Copied = 0\n}}\n\
+             on InputKey(InputKey: \"F8\", bConsumeInput: false).Pressed {{\n KismetSystemLibrary.Delay(1.0)\n Copied = 2\n}}\n"
+        );
+        let doc = compile(&src).unwrap();
+        let inputs: Vec<(String, &std::collections::BTreeMap<String, String>)> = doc.ops.iter().filter_map(|op| match op {
+            Op::Node { id, kind: NodeKind::Generic { class, properties, .. }, .. } if class == nodes::INPUT_KEY.class => Some((id.clone(), properties)),
+            _ => None,
+        }).collect();
+        assert_eq!(inputs.len(), 3);
+        let keyed = |key: &str| inputs.iter().filter(|(_, p)| p.get("InputKey").map(String::as_str) == Some(key)).count();
+        assert_eq!((keyed("V"), keyed("F8")), (2, 1));
+        assert!(inputs.iter().filter(|(_, p)| p.get("InputKey").map(String::as_str) == Some("V")).all(|(_, p)| p.get("bControl").map(String::as_str) == Some("true")));
+        assert!(inputs.iter().any(|(_, p)| p.get("bConsumeInput").map(String::as_str) == Some("false")));
+        // Each runs its own function from the output it handles, passing the key it names.
+        let ops = ops_text(&doc);
+        assert!(ops.contains(&built::node_function("InputKey", 0)) && ops.contains(&built::node_function("InputKey", 1)), "{ops}");
+        for pin in ["Pressed", "Released", "Key"] {
+            assert!(ops.contains(&format!(".{pin}\"")), "nothing runs on or reads {pin}: {ops}");
+        }
+
+        let wrong = |head: &str| compile(&format!("{HEADER}{head} {{\n}}\n")).unwrap_err().to_string();
+        assert!(wrong("on InputKey(InputKey: \"V\").Held").contains("runs on Pressed or Released"));
+        assert!(wrong("on InputKey(Key: \"V\").Pressed").contains("has no property Key"));
+        assert!(wrong("on InputKey(InputKey: \"V\").Pressed(k: int)").contains("Key is Key, not int"));
+        assert!(wrong("on Tap(Finger: 1).Pressed").contains("no event node"));
+        let widget = compile("blueprint W : UserWidget at /Game/W\non InputKey(InputKey: \"V\").Pressed {\n}\n").unwrap_err().to_string();
+        assert!(widget.contains("only an actor"), "{widget}");
+    }
+
+    #[test]
+    fn an_animation_is_its_movie_scene_with_a_track_of_a_widget_and_its_sections() {
+        let src = "blueprint W : UserWidget at /Game/W\n\
+            widget warning: Image\n\
+            animation warning_blink(PlaybackRange: \"Inclusive:0:Exclusive:120001\", DisplayRate: FrameRate(Numerator: 20, Denominator: 1)) {\n\
+            track warning: MovieSceneFloatTrack(PropertyBinding: MovieScenePropertyBinding(PropertyName: \"RenderOpacity\", PropertyPath: \"RenderOpacity\")) {\n\
+            section MovieSceneFloatSection(SectionRange: \"Inclusive:0:Inclusive:120000\", FloatCurve: MovieSceneFloatChannel(Times: [FrameNumber(Value: 0), FrameNumber(Value: 60000)], Values: [MovieSceneFloatValue(Value: 1.0, InterpMode: ERichCurveInterpMode.RCIM_Cubic), MovieSceneFloatValue(InterpMode: ERichCurveInterpMode.RCIM_Cubic)]))\n\
+            }\n\
+            }\n\
+            fn Blink() {\n PlayAnimation(warning_blink, 0.0, 1, EUMGSequencePlayMode.Forward, 1.0, false)\n}\n";
+        let db = TypeDb::parse(crate::fixtures::engine()).unwrap();
+        let doc = lower(&parse(src).unwrap(), "test.lm", &db).unwrap();
+        let animation = doc.ops.iter().find_map(|op| match op {
+            Op::Animation { name, fields, tracks } => Some((name, fields, tracks)),
+            _ => None,
+        });
+        let (name, fields, tracks) = animation.expect("an animation op");
+        assert_eq!(name, "warning_blink");
+        let field = |fields: &[ComponentField], name: &str| fields.iter().find(|f| f.name == name).map(|f| f.value.clone());
+        assert_eq!(field(fields, "PlaybackRange").as_deref(), Some("Inclusive:0:Exclusive:120001"));
+        // A struct written out for an object's field sets each field it gives where it lies.
+        assert_eq!(field(fields, "DisplayRate.Numerator").as_deref(), Some("20"));
+        assert_eq!(field(fields, "DisplayRate.Denominator").as_deref(), Some("1"));
+        assert_eq!((tracks[0].widget.as_str(), tracks[0].class.as_str()), ("warning", "/Script/MovieSceneTracks.MovieSceneFloatTrack"));
+        let section = &tracks[0].sections[0];
+        assert_eq!(field(&section.fields, "SectionRange").as_deref(), Some("Inclusive:0:Inclusive:120000"));
+        assert_eq!(field(&section.fields, "FloatCurve.Times").as_deref(), Some("((Value=0),(Value=60000))"));
+        let keys = field(&section.fields, "FloatCurve.Values").unwrap();
+        assert!(keys.contains("InterpMode=RCIM_Cubic"), "{keys}");
+
+        let wrong = |body: &str| lower(&parse(&format!("blueprint W : UserWidget at /Game/W\nwidget warning: Image\n{body}\n")).unwrap(), "test.lm", &db).unwrap_err().to_string();
+        assert!(wrong("animation A {\n track nothing: MovieSceneFloatTrack {\n }\n}").contains("no widget of the tree"));
+        assert!(wrong("animation A {\n track warning: Image {\n }\n}").contains("is not a movie scene's track"));
+    }
+
+    #[test]
+    fn a_struct_written_out_for_an_objects_field_leaves_the_fields_it_does_not_give() {
+        // A frame rate of 20 a second, whose denominator the cook left out as the class's, keeps
+        // the class's denominator, where a variable's default is the whole struct.
+        let src = "blueprint W : UserWidget at /Game/W\nwidget Sign: Image\nvar Rate: FrameRate = FrameRate(Numerator: 20)\nanimation Blink(DisplayRate: FrameRate(Numerator: 20)) {\n}\n";
+        let db = TypeDb::parse(crate::fixtures::engine()).unwrap();
+        let doc = lower(&parse(src).unwrap(), "test.lm", &db).unwrap();
+        let fields = doc.ops.iter().find_map(|op| match op {
+            Op::Animation { fields, .. } => Some(fields.clone()),
+            _ => None,
+        });
+        let names: Vec<String> = fields.unwrap().into_iter().map(|f| format!("{}={}", f.name, f.value)).collect();
+        assert_eq!(names, ["DisplayRate.Numerator=20"]);
+        let default = doc.ops.iter().find_map(|op| match op {
+            Op::Variable { name, default: Some(d), .. } if name == "Rate" => Some(d.clone()),
+            _ => None,
+        });
+        assert_eq!(default.as_deref(), Some("(Numerator=20,Denominator=0)"));
+    }
+
+    #[test]
+    fn no_object_is_written_as_none() {
+        let doc = compile(&format!("{HEADER}var Seen: array<Actor> = [none]\nvar Last: Actor = none\n")).unwrap();
+        let default = |var: &str| {
+            doc.ops.iter().find_map(|op| match op {
+                Op::Variable { name, default, .. } if name == var => default.clone(),
+                _ => None,
+            })
+        };
+        assert_eq!(default("Seen").as_deref(), Some("(\"None\")"));
+        assert_eq!(default("Last").as_deref(), Some("None"));
+    }
+
+    #[test]
+    fn a_niagara_components_user_parameters_are_the_fields_of_its_system() {
+        let system = "Asset: /Game/FX/NS_Sparks.NS_Sparks";
+        let src = format!("{HEADER}component Fx: NiagaraComponent({system}, TemplateParameterOverrides: NS_Sparks(Rate: 2.5, Tint: LinearColor(R: 1.0, G: 0.25, B: 0.0, A: 1.0), On: true))\n");
+        let doc = compile(&src).unwrap();
+        let fields = doc.ops.iter().find_map(|op| match op {
+            Op::Component { name, fields, .. } if name == "Fx" => Some(fields.clone()),
+            _ => None,
+        });
+        let field = |name: &str, value: &str| ComponentField { name: name.into(), value: value.into(), fields: Vec::new() };
+        let overrides = ComponentField {
+            name: "TemplateParameterOverrides".into(),
+            value: String::new(),
+            fields: vec![field("Rate", "2.5"), field("Tint", "(R=1,G=0.25,B=0,A=1)"), field("On", "true")],
+        };
+        assert_eq!(fields, Some(vec![field("Asset", "/Game/FX/NS_Sparks.NS_Sparks"), overrides]));
+        let wrong = |set: &str| compile(&format!("{HEADER}component Fx: NiagaraComponent({set})\n")).unwrap_err().to_string();
+        assert!(wrong(&format!("{system}, TemplateParameterOverrides: NS_Sparks(Nope: 1)")).contains("NS_Sparks has no field Nope"));
+        assert!(wrong(&format!("{system}, TemplateParameterOverrides: NS_Sparks(Rate: true)")).contains("float"));
+        assert!(wrong("TemplateParameterOverrides: NS_Sparks(Rate: 1.0)").contains("so set Asset too"));
+        assert!(wrong(&format!("{system}, TemplateParameterOverrides: LinearColor(R: 1.0)")).contains("not LinearColor"));
+        let missing = wrong("Asset: /Game/FX/NS_Other.NS_Other, TemplateParameterOverrides: NS_Other(Rate: 1.0)");
+        assert!(missing.contains("no fields of /Game/FX/NS_Other.NS_Other"), "{missing}");
+        // A system's fields are no struct of their own anywhere else.
+        let err = compile(&format!("{HEADER}var P: NS_Sparks\n")).unwrap_err().to_string();
+        assert!(err.contains("is the fields of the asset"), "{err}");
+    }
+
+    #[test]
     fn a_component_is_a_member_with_its_fields_set() {
         let src = format!("{HEADER}component C: Copies(Id: \"example\")\nfn F() -> bool {{\n return C.Running\n}}\n");
         let doc = compile(&src).unwrap();
         let fields = doc.ops.iter().find_map(|op| match op {
-            Op::Component { name, class, fields } if name == "C" && class == "/Game/Lib/Copies.Copies_C" => Some(fields.clone()),
+            Op::Component { name, class, fields, .. } if name == "C" && class == "/Game/Lib/Copies.Copies_C" => Some(fields.clone()),
             _ => None,
         });
-        assert_eq!(fields, Some(vec![ComponentField { name: "Id".into(), value: "example".into() }]));
+        assert_eq!(fields, Some(vec![ComponentField { name: "Id".into(), value: "example".into(), fields: Vec::new() }]));
         let wrong = |line: &str| compile(&format!("{HEADER}{line}\n")).unwrap_err().to_string();
         assert!(wrong("component C: Copies(Nope: 1)").contains("has no Nope"));
         assert!(wrong("component C: Pieces").contains("outside the project's InstancedClassPaths (/Game/Lib)"));
         assert!(wrong("component C: Actor").contains("not a component"));
         let err = compile("blueprint L : BlueprintFunctionLibrary at /Game/L\ncomponent C: Copies\n").unwrap_err();
         assert!(err.to_string().contains("only an actor's"), "{err}");
+    }
+
+    #[test]
+    fn a_component_sets_a_field_of_the_object_a_field_holds_by_its_path() {
+        let src = format!("{HEADER}component M: DynamicMeshComponent(MeshObject.bEnableMeshGenerator: true)\n");
+        let doc = compile(&src).unwrap();
+        let fields = doc.ops.iter().find_map(|op| match op {
+            Op::Component { name, fields, .. } if name == "M" => Some(fields.clone()),
+            _ => None,
+        });
+        assert_eq!(fields, Some(vec![ComponentField { name: "MeshObject.bEnableMeshGenerator".into(), value: "true".into(), fields: Vec::new() }]));
+        let wrong = |line: &str| compile(&format!("{HEADER}{line}\n")).unwrap_err().to_string();
+        assert!(wrong("component M: DynamicMeshComponent(MeshObject.Nope: true)").contains("MeshObject holds a DynamicMesh, which has no Nope"));
+        assert!(wrong("component M: DynamicMeshComponent(MeshObject.bEnableMeshGenerator: 3)").contains("bool"));
+        assert!(wrong("component M: DynamicMeshComponent(MeshObject.bEnableMeshGenerator.X: true)").contains("holds no object or struct"));
+        assert!(wrong("component M: DynamicMeshComponent(Nope.X: true)").contains("has no Nope"));
+        // An inherited component's default subobject takes a default through both.
+        let doc = compile("blueprint B : /Game/Lib/BP_Meshed.BP_Meshed_C at /Game/B\ndefault M.MeshObject.bEnableMeshGenerator = true\n").unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::ClassDefault { name, value: Some(v), .. } if name == "M.MeshObject.bEnableMeshGenerator" && v == "true")), "{:?}", doc.ops);
     }
 
     #[test]
@@ -4307,6 +6111,10 @@ pub(crate) mod tests {
         assert!(wrong("on C.OnRun {\n}").contains("passes (Copy: int)"));
         assert!(wrong("on C.OnWalk {\n}").contains("no dispatcher OnWalk"));
         assert!(wrong("on D.OnRun {\n}").contains("not a component"));
+        // A component the Blueprint inherits from its parent is handled the same way.
+        let inherited = "blueprint B : /Game/Lib/BP_Copier.BP_Copier_C at /Game/B\non C.OnRun(copy: int) {\n}\n";
+        let doc = compile(inherited).unwrap();
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Node { kind: NodeKind::BoundEvent { component, .. }, .. } if component == "C")), "{:?}", doc.ops);
     }
 
     #[test]
@@ -4324,6 +6132,17 @@ pub(crate) mod tests {
         let err = compile("blueprint L : KismetMathLibrary at /Game/L\n").unwrap_err().to_string();
         assert!(err.contains("KismetMathLibrary is one"), "{err}");
         compile("blueprint L : BlueprintFunctionLibrary at /Game/L\n").unwrap();
+    }
+
+    #[test]
+    fn a_custom_event_is_placed_before_a_function_that_calls_it() {
+        // Go calls Pulse, which the source declares after it: a call takes its pins from the
+        // event, so the event's node comes first, as a person places it.
+        let src = format!("{HEADER}var N: int\nfn Go() {{\n Pulse()\n}}\nevent Pulse {{\n N = 1\n}}\n");
+        let doc = compile(&src).unwrap();
+        let event = doc.ops.iter().position(|op| matches!(op, Op::Node { kind: NodeKind::CustomEvent { name, .. }, .. } if name == "Pulse")).expect("Pulse's node");
+        let call = doc.ops.iter().position(|op| matches!(op, Op::Node { kind: NodeKind::Call { function }, .. } if function == "self:Pulse")).expect("the call of Pulse");
+        assert!(event < call, "{:?}", doc.ops);
     }
 
     #[test]
@@ -4429,7 +6248,7 @@ pub(crate) mod tests {
         // The value is held once, and each arm is a branch on it.
         let held = doc.ops.iter().filter(|op| matches!(op, Op::Node { kind: NodeKind::Set { var, .. }, .. } if var.starts_with("Loom_Match"))).count();
         assert_eq!(held, 1);
-        let branches = doc.ops.iter().filter(|op| matches!(op, Op::Node { kind: NodeKind::Branch, .. })).count();
+        let branches = doc.ops.iter().filter(|op| matches!(op, Op::Node { kind, .. } if nodes::BRANCH.made_by(kind))).count();
         assert_eq!(branches, 2);
         compile(&format!("{HEADER}fn F(n: int) {{\n match n {{\n  -1, 0 {{\n   return\n  }}\n  1 {{\n  }}\n }}\n}}\n")).unwrap();
         compile(&format!("{HEADER}fn F(s: string) {{\n match s {{\n  \"a\" {{\n  }}\n }}\n}}\n")).unwrap();
@@ -4458,7 +6277,7 @@ pub(crate) mod tests {
     #[test]
     fn an_enum_is_made_with_its_values_in_order() {
         let [made, _] = &compile_together(&[TOOL, &format!("{HEADER}var T: E_Tool\n")]).unwrap()[..] else { panic!() };
-        assert!(made.contains(r#"{"op":"enum","path":"/Game/Types/E_Tool","source":"test.lm","values":[{"name":"Hammer"},{"name":"Saw","label":"Hand Saw","description":"Cuts wood."}],"description":"What a worker holds."}"#), "{made}");
+        assert!(made.contains(r#"{"op":"enum","path":"/Game/Types/E_Tool","source":"test.lm","values":[{"name":"Hammer"},{"name":"Saw","label":"INVTEXT(\"Hand Saw\")","description":"Cuts wood."}],"description":"What a worker holds."}"#), "{made}");
         assert!(made.contains(r#"{"op":"save"}"#), "{made}");
     }
 
@@ -4577,8 +6396,10 @@ pub(crate) mod tests {
         doc.unwrap();
         let err = compile(&format!("{HEADER}var Level: PerPlatformInt\nfn F() {{\n Level.Default = 2\n}}\n")).unwrap_err();
         assert!(err.to_string().contains("PerPlatformInt's Default is read-only"), "{err}");
-        let err = compile(&format!("{HEADER}fn F() -> PerPlatformInt {{\n return PerPlatformInt(Default: 2)\n}}\n")).unwrap_err();
+        let err = compile(&format!("{HEADER}fn F(n: int) -> PerPlatformInt {{\n return PerPlatformInt(Default: n)\n}}\n")).unwrap_err();
         assert!(err.to_string().contains("PerPlatformInt's Default is read-only"), "{err}");
+        // A value written out goes on the pin, which can hold any field.
+        compile(&format!("{HEADER}fn F() -> PerPlatformInt {{\n return PerPlatformInt(Default: 2)\n}}\n")).unwrap();
     }
 
     #[test]
@@ -4630,7 +6451,7 @@ pub(crate) mod tests {
         let written: Vec<&str> = doc.ops.iter().filter_map(|op| match op { Op::Default { pin, value } if pin.pin == "times" => Some(value.as_str()), _ => None }).collect();
         assert!(written.contains(&"2"), "{written:?}");
         let err = compile(&format!("{HEADER}fn Hit(amount: int, times: int = 2) {{\n}}\nfn F() {{\n Hit()\n}}\n")).unwrap_err();
-        assert!(err.to_string().contains("1 of them are required"), "{err}");
+        assert!(err.to_string().contains("takes (amount: int, times: int), of which 1 is required"), "{err}");
     }
 
     #[test]
@@ -4715,6 +6536,71 @@ pub(crate) mod tests {
         let db = TypeDb::parse(crate::fixtures::engine()).unwrap();
         let src = format!("{HEADER}fn F(w: UserWidget) {{\n w.RegisterInputComponent()\n}}\n");
         lower(&parse(&src).unwrap(), "test.lm", &db).unwrap();
+    }
+
+    /// The call of `function` a conversion of an enum value makes, checked to be given the enum
+    /// and the value.
+    fn enum_conversion(to: &str, function: &str) -> (Document, String) {
+        let db = TypeDb::parse(crate::fixtures::engine()).unwrap();
+        let src = format!("{HEADER}fn F(g: ETickingGroup) -> {to} {{\n return {to}(g)\n}}\n");
+        let doc = lower(&parse(&src).unwrap(), "test.lm", &db).unwrap();
+        let node = doc.ops.iter().find_map(|op| match op {
+            Op::Node { id, kind: NodeKind::Call { function: f }, .. } if f.ends_with(&format!(":{function}")) => Some(id.clone()),
+            _ => None,
+        });
+        let node = node.unwrap_or_else(|| panic!("{to}() of an enum calls {function}"));
+        let told = doc.ops.iter().any(|op| matches!(op, Op::Default { pin, value } if pin.node == node && pin.pin == "Enum" && value == "/Script/Engine.ETickingGroup"));
+        assert!(told, "the call is given the enum");
+        assert_eq!(links_into(&doc, &node, "EnumeratorValue").len(), 1);
+        (doc, node)
+    }
+
+    #[test]
+    fn an_enums_value_is_a_name_and_a_string_by_its_name_and_text_by_its_display_name() {
+        enum_conversion("name", "GetEnumeratorName");
+        let (doc, _) = enum_conversion("string", "GetEnumeratorName");
+        let calls = |doc: &Document, function: &str| doc.ops.iter().any(|op| matches!(op, Op::Node { kind: NodeKind::Call { function: f }, .. } if f.ends_with(function)));
+        assert!(calls(&doc, ":Conv_NameToString"), "the name is made a string");
+        let (doc, _) = enum_conversion("text", "GetEnumeratorUserFriendlyName");
+        assert!(calls(&doc, ":Conv_StringToText"), "the display name is made text");
+    }
+
+    #[test]
+    fn an_enums_value_goes_straight_to_a_bytes_pin_so_a_bytes_conversion_of_it_gives_its_number() {
+        // As the editor wires it, with no node between: To String (Byte) of an enum is its number.
+        let db = TypeDb::parse(crate::fixtures::engine()).unwrap();
+        let src = format!("{HEADER}fn F(g: ETickingGroup) -> string {{\n return KismetStringLibrary.Conv_ByteToString(g)\n}}\n");
+        let doc = lower(&parse(&src).unwrap(), "test.lm", &db).unwrap();
+        let node = doc.ops.iter().find_map(|op| match op {
+            Op::Node { id, kind: NodeKind::Call { function: f }, .. } if f.ends_with(":Conv_ByteToString") => Some(id.clone()),
+            _ => None,
+        });
+        let node = node.expect("the byte's conversion is called");
+        assert_eq!(links_into(&doc, &node, "InByte").len(), 1);
+        let named = doc.ops.iter().any(|op| matches!(op, Op::Node { kind: NodeKind::Call { function: f }, .. } if f.ends_with(":GetEnumeratorName")));
+        assert!(!named, "the value is not read by its name");
+    }
+
+    #[test]
+    fn format_makes_a_format_text_node_fed_by_name() {
+        let src = format!("{HEADER}var Score: int\nfn F() -> text {{\n return format(\"{{Score}} of {{Best}}, {{Score}}\", Best: 10, Score: Score)\n}}\n");
+        let doc = compile(&src).unwrap();
+        let node = doc.ops.iter().find_map(|op| match op {
+            Op::Node { id, kind: kind @ NodeKind::Generic { reshape, .. }, .. }
+                if nodes::FORMAT_TEXT.made_by(kind) && reshape.iter().any(|r| r.value == "INVTEXT(\"{Score} of {Best}, {Score}\")") => Some(id.clone()),
+            _ => None,
+        });
+        let node = node.expect("a format text node");
+        assert_eq!(links_into(&doc, &node, "Score").len(), 1);
+        assert_eq!(links_into(&doc, &node, "Best").len(), 1, "a value written out goes through a local");
+        let wrong = |body: &str| compile(&format!("{HEADER}var Score: int\nvar Spot: Vector\nfn F() -> text {{\n return {body}\n}}\n")).unwrap_err().to_string();
+        assert!(wrong("format(\"{A}\")").contains("no value for {A}; give it as A: value"));
+        assert!(wrong("format(\"{A}\", A: Spot)").contains("not Vector"));
+        assert!(wrong("format(\"{A}\", Score)").contains("by the name in its pattern"));
+        assert!(wrong("format(\"{A}\", A: 1, B: 2)").contains("the pattern has no {B}; it names {A}"));
+        assert!(wrong("format(\"{A}\", A: 1, A: 2)").contains("given A twice"));
+        assert!(wrong("format(string(Score), A: 1)").contains("must be written out"));
+        assert!(wrong("cast(Spot, Class: Actor)").contains("only format() takes a value by name"));
     }
 
     #[test]
@@ -5000,6 +6886,136 @@ pub(crate) mod tests {
         compile(&format!("{HEADER}on ReceiveTick(dt: float) {{\n}}\n")).unwrap();
         let err = compile(&format!("{HEADER}on ReceiveTick {{\n}}\n")).unwrap_err();
         assert!(err.to_string().contains("DeltaSeconds"), "{err}");
+    }
+
+    /// Every op's JSON, to look for the text a value was written as.
+    fn ops_text(doc: &Document) -> String {
+        doc.ops.iter().map(|op| serde_json::to_string(op).unwrap()).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn self_dot_a_member_is_the_member_where_a_parameter_has_its_name() {
+        let src = format!("{HEADER}var Label: string\nvar Copy: string\nfn F(Label: string) {{\n self.Label = Label\n Copy = self.Label\n}}\n");
+        let doc = compile(&src).unwrap();
+        let scoped = |set: bool| {
+            doc.ops.iter().any(|op| match op {
+                Op::Node { kind: NodeKind::Set { var, scope, .. }, .. } if set => var == "Label" && *scope == Scope::SelfMember,
+                Op::Node { kind: NodeKind::Get { var, scope, .. }, .. } if !set => var == "Label" && *scope == Scope::SelfMember,
+                _ => false,
+            })
+        };
+        assert!(scoped(true) && scoped(false), "{}", ops_text(&doc));
+        assert!(!ops_text(&doc).contains("\"external\""), "{}", ops_text(&doc));
+    }
+
+    #[test]
+    fn a_subclass_variable_goes_to_a_ref_parameter_only_where_nothing_is_put_into_it() {
+        let db = TypeDb::parse(crate::fixtures::engine()).unwrap();
+        let functions = "var Pawns: array<Pawn>\nvar Actors: array<Actor>\n\
+            fn Count(items: ref array<Actor>) -> int {\n return items.Length()\n}\n\
+            fn Gather(items: ref array<Actor>, a: Actor) {\n items.Add(a)\n}\n\
+            fn Pass(items: ref array<Actor>, a: Actor) {\n Gather(items, a)\n}\n\
+            fn SetFirst(items: ref array<Actor>, a: Actor) {\n items[0] = a\n}\n";
+        let compile = |body: &str| {
+            let src = format!("{HEADER}{functions}fn F(a: Actor) {{\n {body}\n}}\n");
+            lower(&parse(&src).unwrap(), "test.lm", &db).map_err(|e| e.to_string())
+        };
+        // Read, or given exactly its type, a ref parameter takes the variable.
+        compile("let n = Count(Pawns)").unwrap();
+        compile("Gather(Actors, a)").unwrap();
+        // Put into, there or where it is passed on, it takes only exactly its type.
+        let e = compile("Gather(Pawns, a)").unwrap_err();
+        assert!(e.contains("Gather puts values into items, so items must be exactly array of Actor, not array of Pawn"), "{e}");
+        let e = compile("Pass(Pawns, a)").unwrap_err();
+        assert!(e.contains("Pass puts values into items"), "{e}");
+        let e = compile("SetFirst(Pawns, a)").unwrap_err();
+        assert!(e.contains("SetFirst puts values into items"), "{e}");
+    }
+
+    #[test]
+    fn a_builtin_given_the_wrong_arguments_says_what_it_takes() {
+        let wrong = |body: &str| compile(&format!("{HEADER}var Icon: soft<Actor>\nfn F() {{\n {body}\n}}\n")).unwrap_err().to_string();
+        let e = wrong("let w = create_widget()");
+        assert!(e.contains("create_widget() takes class, [owning_player]"), "{e}");
+        assert!(wrong("let c = cast(self)").contains("cast() takes value, class, such as cast(asset, Blueprint)"));
+        assert!(wrong("let s = string()").contains("string() takes value"));
+        assert!(wrong("let t = load()").contains("load() takes reference"));
+        assert!(wrong("let t = Icon.load()").contains("a soft reference has no methods; write load(reference)"));
+        assert!(wrong("let t = load(3)").contains("load() takes a soft reference, not int"));
+    }
+
+    #[test]
+    fn get_row_is_the_get_data_table_row_node_and_a_bool() {
+        let vars = "var Table: DataTable\nvar Row: Trait\nvar N: int\n";
+        let src = format!("{HEADER}{vars}fn F(key: name) {{\n if get_row(Table, key, Row) {{\n  N = 1\n }} else {{\n  N = 2\n }}\n}}\n");
+        let doc = compile(&src).unwrap();
+        let id_of = |pick: &dyn Fn(&NodeKind) -> bool| {
+            let ids: Vec<&String> = doc.ops.iter().filter_map(|op| match op {
+                Op::Node { id, kind, .. } if pick(kind) => Some(id),
+                _ => None,
+            }).collect();
+            assert_eq!(ids.len(), 1, "{}", ops_text(&doc));
+            ids[0].clone()
+        };
+        let row = id_of(&|k| nodes::DATA_TABLE_ROW.made_by(k));
+        let set_row = id_of(&|k| matches!(k, NodeKind::Set { var, .. } if var == "Row"));
+        assert_eq!(links_into(&doc, &row, "DataTable").len(), 1);
+        assert_eq!(links_into(&doc, &row, "RowName").len(), 1);
+        // Row Found sets the row from the node's row pin, and then runs the if's side; Row Not
+        // Found runs the else.
+        assert_eq!(links_into(&doc, &set_row, "execute"), [format!("{row}.then")]);
+        assert_eq!(links_into(&doc, &set_row, "Row"), [format!("{row}.ReturnValue")]);
+        let text = ops_text(&doc);
+        assert!(!text.contains("\"kind\":\"branch\""), "{text}");
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Link { from, .. } if from.to_string() == format!("{row}.RowNotFound"))), "{text}");
+
+        // Negated, the sides swap: Row Not Found runs the if's side.
+        let src = format!("{HEADER}{vars}fn F(key: name) {{\n if !get_row(Table, key, Row) {{\n  N = 2\n  return\n }}\n if Row.Side == ESide.Open {{\n  N = 3\n }}\n}}\n");
+        compile(&src).unwrap();
+
+        // Anywhere else it is a bool, held in a local each way out of the node sets.
+        let src = format!("{HEADER}{vars}fn F(key: name) -> bool {{\n let found = get_row(Table, key, Row)\n return found\n}}\n");
+        let doc = compile(&src).unwrap();
+        let text = ops_text(&doc);
+        let row = doc.ops.iter().find_map(|op| match op {
+            Op::Node { id, kind, .. } if nodes::DATA_TABLE_ROW.made_by(kind) => Some(id.clone()),
+            _ => None,
+        }).expect("a get data table row node");
+        let found_sets: Vec<String> = doc.ops.iter().filter_map(|op| match op {
+            Op::Node { id, kind: NodeKind::Set { var, .. }, .. } if var.starts_with("Loom_Found") => Some(id.clone()),
+            _ => None,
+        }).collect();
+        assert_eq!(found_sets.len(), 2, "{text}");
+        let not_found = found_sets.iter().find(|set| links_into(&doc, set, "execute") == [format!("{row}.RowNotFound")]).expect("Row Not Found sets the local");
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Default { pin, value } if pin.node == *not_found && value == "false")), "{text}");
+        compile(&format!("{HEADER}{vars}fn F(key: name) -> bool {{\n return !get_row(Table, key, Row)\n}}\n")).unwrap();
+        compile(&format!("{HEADER}{vars}fn F(key: name) {{\n get_row(Table, key, Row)\n}}\n")).unwrap();
+
+        let wrong = |body: &str| compile(&format!("{HEADER}{vars}fn F(key: name) {{\n{body}\n}}\n")).unwrap_err().to_string();
+        assert!(wrong("if get_row(Table, key, N) {\n}").contains("a variable of the table's row struct, not a int"));
+    }
+
+    #[test]
+    fn a_fixed_size_array_field_is_set_item_by_item() {
+        let doc = compile(&format!("{HEADER}var C: Cell = Cell(Flags: 3, Sides: [ESide.Closed, ESide.Open], Cost: 1.5)\n")).unwrap();
+        let text = ops_text(&doc);
+        assert!(text.contains("(Flags=3,Sides[0]=Closed,Sides[1]=Open,Cost=1.5)"), "{text}");
+
+        let err = compile(&format!("{HEADER}var C: Cell = Cell(Sides: [ESide.Open, ESide.Open, ESide.Open, ESide.Open, ESide.Open])\n")).unwrap_err();
+        assert!(err.to_string().contains("Cell.Sides holds 4, not 5"), "{err}");
+    }
+
+    #[test]
+    fn a_field_narrower_or_wider_than_an_int_takes_only_what_it_holds() {
+        let set = |fields: &str| compile(&format!("{HEADER}var C: Cell = Cell({fields})\n")).map(|doc| ops_text(&doc)).map_err(|e| e.to_string());
+        assert!(set("Flags: 65535").unwrap().contains("(Flags=65535)"));
+        assert!(set("Tilt: -128").unwrap().contains("(Tilt=-128)"));
+        assert!(set("Mask: 18446744073709551615").unwrap().contains("(Mask=18446744073709551615)"));
+        assert!(set("Mask: 0xFFFFFFFFFFFFFFFF").unwrap().contains("(Mask=18446744073709551615)"));
+        assert!(set("Flags: 70000").unwrap_err().contains("a uint16 is 0 to 65535, not 70000"));
+        assert!(set("Flags: -1").unwrap_err().contains("a uint16 is 0 to 65535, not -1"));
+        assert!(set("Tilt: 128").unwrap_err().contains("an int8 is -128 to 127, not 128"));
+        assert!(compile(&format!("{HEADER}fn F() -> int64 {{\n return 18446744073709551615\n}}\n")).unwrap_err().to_string().contains("only a uint64 field holds it"));
     }
 }
 

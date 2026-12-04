@@ -19,3 +19,13 @@ fn Sound() -> string {
         else { "tap" }
     }
 }
+
+// A value's name as a string, then its number, as the byte's conversion gives it.
+fn Spelled() -> string {
+    return string(Holding) + " " + KismetStringLibrary.Conv_ByteToString(Holding)
+}
+
+// A value from its number.
+fn PickSecond() {
+    Holding = E_LoomTool(1)
+}

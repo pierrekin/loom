@@ -1,0 +1,10 @@
+{
+  "blueprint": "/Game/Loom/Examples/widgets/BP_LoomWidgets",
+  "world": true,
+  "player": true,
+  "cases": [
+    {"name": "a widget made with no owner given", "call": "Make", "expect": {"Made": "true"}},
+    {"name": "a widget owned by the player given", "call": "MakeOwned", "expect": {"Owned": "true"}},
+    {"name": "a widget's const function, which its OnPaint calls", "call": "Double", "expect": {"Doubled": "42"}}
+  ]
+}

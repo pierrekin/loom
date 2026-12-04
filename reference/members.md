@@ -1,6 +1,6 @@
 ---
 title: Members
-description: The variables, functions, dispatchers and components a Blueprint holds, and their settings.
+description: A Blueprint's variables, functions, dispatchers and components.
 sidebar:
   order: 3
 ---
@@ -36,6 +36,36 @@ private var Seed: int = 7
 editable var Id: string = ""
 ```
 
+`spawn` gives a variable a pin of its own on the node that makes an object of the Blueprint, as
+the editor's Expose on Spawn box does: `spawn()` makes an actor, `create_widget()` a widget, and
+each takes the variable by name after its other arguments. Each instance must be able to set
+it, so it is `editable` too: `editable spawn var`.
+
+```loom
+editable spawn var Speed: float = 1.0
+
+fn Twin(at: Transform) -> Example {
+    return spawn(Example, at, Speed: Speed * 2.0)
+}
+```
+
+A `readonly var` is one no function or handler may set, as the editor's Blueprint Read Only box
+makes it. Its default, and its value given at spawn, are what it holds.
+
+```loom
+editable spawn readonly var Owner: Actor
+readonly var Limit: int = 3
+```
+
+A `transient var` is one whose value is never saved, as the editor's Transient box makes it. Each
+object starts from its default, and a value set on one is gone when it is loaded again.
+`transient` comes after any `readonly`.
+
+```loom
+transient var Cache: int
+editable readonly transient var Seed: int = 7
+```
+
 ## Functions
 
 `fn Name(params) -> Type { ... }` declares a function. Leave out `-> Type` for one that returns
@@ -51,7 +81,7 @@ fn Reset() {
 ```
 
 A parameter marked `ref` is the caller's own variable, not a copy of its value, so the function can
-change it. Its argument must be a variable.
+change it. Its argument must be a variable, or a field of one.
 
 ```loom
 var Items: array<int>
@@ -62,6 +92,42 @@ fn Push(xs: ref array<int>, n: int) {
 
 fn Fill() {
     Push(Items, 1)
+}
+```
+
+A `ref` parameter takes a variable of a subclass's type, such as an `array<Pawn>` for a
+`ref array<Actor>`, only when the function doesn't add to it or set it. A `ref` parameter of an
+engine function or of another Blueprint's function takes exactly its type.
+
+```loom error="puts values into items"
+var Pawns: array<Pawn>
+
+fn Gather(items: ref array<Actor>, a: Actor) {
+    items.Add(a)
+}
+
+fn F(a: Actor) {
+    Gather(Pawns, a)
+}
+```
+
+A parameter marked `const ref` is passed by reference too, as the editor's Const box beside
+Pass-by-Reference makes it, but the function may not change it. A call passes it as it passes a
+value, so its argument may be any value, not only a variable.
+
+```loom
+fn Label(name: const ref string) -> string {
+    return name + "!"
+}
+
+fn Greet() -> string {
+    return Label("hello")
+}
+```
+
+```loom error="is a parameter and cannot be assigned"
+fn Clear(name: const ref string) {
+    name = ""
 }
 ```
 
@@ -222,6 +288,54 @@ pure mut fn Area() -> int {
 }
 ```
 
+### Const functions
+
+`const fn` makes a const function, as the Details panel's Const does: it can be called where the
+Blueprint is only read, such as from a widget's `OnPaint`, so it changes none of the Blueprint's
+variables and calls only its other const functions. `const` goes after `pure`, as `pure const fn`.
+
+```loom
+blueprint WBP_Frame : UserWidget at /Game/UI/WBP_Frame
+
+widget Label: TextBlock(Text: "Hello")
+var Ink: LinearColor = "#ffcc00"
+
+const fn Corner() -> Vector2D {
+    return SlateBlueprintLibrary.GetLocalSize(GetCachedGeometry())
+}
+
+on OnPaint(context: ref PaintContext) {
+    WidgetBlueprintLibrary.DrawLine(context, Vector2D(X: 0, Y: 0), Corner(), Ink, true, 2.0)
+}
+```
+
+A const function that assigns one of the Blueprint's variables is refused, and so is a const
+function or `OnPaint` that calls a function that isn't const:
+
+```loom error="so it changes none of the Blueprint's variables"
+var Reads: int = 0
+
+const fn Count() -> int {
+    Reads = Reads + 1
+    return Reads
+}
+```
+
+```loom error="write `const fn Corner`"
+blueprint WBP_Frame : UserWidget at /Game/UI/WBP_Frame
+
+widget Label: TextBlock(Text: "Hello")
+var Ink: LinearColor = "#ffcc00"
+
+fn Corner() -> Vector2D {
+    return SlateBlueprintLibrary.GetLocalSize(GetCachedGeometry())
+}
+
+on OnPaint(context: ref PaintContext) {
+    WidgetBlueprintLibrary.DrawLine(context, Vector2D(X: 0, Y: 0), Corner(), Ink, true, 2.0)
+}
+```
+
 ### Private and protected
 
 `private` before `fn` lets only this Blueprint call the function, and `protected` lets this
@@ -290,7 +404,8 @@ fn Count() -> int {
 `dispatcher Name(params)` declares an event dispatcher. Functions are
 [bound to it](/reference/events/#binding-a-dispatcher), and `Name.broadcast(args)` calls everything
 bound to it. It can pass a [delegate](/reference/types/#delegates), which a function bound to it
-takes as a parameter.
+takes as a parameter. A parameter it passes by const reference is written `const ref`, and a function
+bound to it takes it the same way.
 
 ```loom
 dispatcher Scored(points: int)
@@ -303,7 +418,7 @@ fn Win() {
 ## Components
 
 `component Name: Class(field: value, ...)` builds the Blueprint with a component, with its fields
-set as the Details panel sets them. Only an actor's Blueprint has components.
+set as [values saved with it](#what-a-value-can-set). Only an actor's Blueprint has components.
 
 ```loom
 component Sound: AudioComponent(bAutoActivate: false)
@@ -314,11 +429,62 @@ fn Play() {
 }
 ```
 
+### Components under components
+
+`in Parent` hangs a scene component under another of the Blueprint's scene components declared
+before it, as dropping it onto that one in the Components panel does. Without it, a scene
+component goes under the editor's default root when the source declares
+`component DefaultSceneRoot: SceneComponent`, and is a root of its own otherwise. The components
+are built in the order the source writes them.
+
+```loom
+component Root: SceneComponent
+component Lamp: StaticMeshComponent
+component Bulb: PointLightComponent in Lamp
+component Glow: SpotLightComponent in Lamp
+```
+
+### A field of the object a field holds
+
+A component's class may make an object inside it for one of its fields, as a dynamic mesh
+component makes the mesh its `MeshObject` holds. `Field.Name: value` sets a field of that object,
+where it lies in the component, as expanding the field in the Details panel does. It makes no new
+object, and the object's other fields keep what the class gives them. The path can go on into a
+struct's fields, and `default Component.Field.Name = value` does the same for an inherited
+component.
+
+```loom
+component Mesh: DynamicMeshComponent(MeshObject.bEnableMeshGenerator: true)
+```
+
+The build fails if the field holds no object of the component's own.
+
+### A Niagara component's user parameters
+
+A Niagara component's `TemplateParameterOverrides` are the user parameters of the system in its
+`Asset`. They are written as a struct named after the system, whose fields are its user
+parameters by the names the Details panel shows. Only the parameters named are set; the rest
+keep the system's values.
+
+```text
+component Sparks: NiagaraComponent(Asset: /Game/FX/NS_Sparks.NS_Sparks, TemplateParameterOverrides: NS_Sparks(Rate: 2.5, Tint: LinearColor(R: 1.0, G: 0.25, B: 0.0, A: 1.0)))
+```
+
+A float parameter is a `float`, an int an `int` and a bool a `bool`. A vector, a colour or a
+quaternion is the Blueprint struct of the same shape, such as `Vector` for a `Vector3f`. An enum
+or an object parameter is a value of that enum or class. A data interface, such as a curve, is
+an object the component owns for the parameter, written as its class with the fields it sets:
+`Curve: NiagaraDataInterfaceCurve(bUseLUT: true)`.
+
+The parameters are checked against the system as the project's types last saw it, which a build
+in the editor saves when it loads the system.
+
 ## Class defaults
 
 `default Name = value` gives a property the parent class declares this Blueprint's own default, as
-the Class Defaults panel does. The name can go on into a struct's fields. A property only the
-Details panel shows, which code cannot reach, can be given a default too.
+the Class Defaults panel does. The name can go on into a struct's fields. A property hidden from
+Blueprints, which code cannot reach, can be given a default too, as
+[any saved property](#what-a-value-can-set) can.
 
 ```loom
 default InitialLifeSpan = 5.0
@@ -326,7 +492,7 @@ default Tags = ["pickup", "small"]
 default PrimaryActorTick.bTickEvenWhenPaused = true
 ```
 
-```loom error="only in the Details panel"
+```loom error="hidden from Blueprints"
 fn F(other: Actor) -> bool {
     return other.PrimaryActorTick.bTickEvenWhenPaused
 }
@@ -345,6 +511,55 @@ default Tags = ["pickup"]
 blueprint BP_Coin : Actor at /Game/Pickups/BP_Coin
 
 default Tags = BP_Pickup.Tags
+```
+
+### Inherited components
+
+A component the parent class makes, whether its C++ class or a Blueprint it derives from, is
+given this Blueprint's own values with `default Component.Field = value`, as the Details panel
+sets them with the inherited component selected. The name can go on into a struct's fields.
+
+```loom program="lamps"
+blueprint BP_Lamp : Actor at /Game/Lamps/BP_Lamp
+
+component Bulb: StaticMeshComponent
+```
+
+```loom program="lamps"
+blueprint BP_TallLamp : BP_Lamp at /Game/Lamps/BP_TallLamp
+
+default Bulb.RelativeLocation.Z = 120.0
+default Bulb.CastShadow = false
+```
+
+### What a value can set
+
+A `default`, a component's fields and a widget's fields can set any property that is saved with
+the asset, whether or not the Details panel shows it, such as a C++ class's private variable.
+That is what anyone could set by changing the property's declaration to show it in the editor,
+whether in a header, the engine's source or a game's class dump. A property that isn't saved, such
+as one marked `Transient`, never reaches the game, so no literal can set it.
+
+A C++ field that holds a fixed number of items is set as an array of at most that many. A C++
+integer of a width Blueprints lack, such as `uint16`, takes only a number that fits it.
+
+A struct written out for a component's or a widget's field sets the fields it gives, as editing
+them one at a time in the Details panel does, and leaves the rest as the class has them: a text
+block's `Font: SlateFontInfo(Size: 16)` changes its size and keeps its typeface. A variable's
+default is the whole struct, each field left out at its zero.
+
+Code reaches less: only what Blueprints can see.
+
+## Class settings
+
+`setting Name = value` sets a property of the Blueprint asset itself, as the Class Settings panel
+does, which the compile copies into the class it makes. A widget Blueprint's
+`bCanCallInitializedWithoutPlayerContext` lets the widget be initialized with no player.
+
+```loom
+blueprint WBP_Badge : UserWidget at /Game/UI/WBP_Badge
+
+setting bCanCallInitializedWithoutPlayerContext = true
 ```
 
 ## Names

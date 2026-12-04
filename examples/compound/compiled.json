@@ -1,5 +1,5 @@
 {
-  "version": 0,
+  "version": 1,
   "ops": [
     {"op":"blueprint","path":"/Game/Loom/Examples/compound/BP_LoomCompound","parent":"/Script/Engine.Actor","source":"examples/compound/BP_LoomCompound.lm"},
     {"op":"variable","name":"Count","type":"int","default":"0"},
@@ -146,7 +146,7 @@
     {"op":"node","graph":"Scaled","id":"Scaled/get5","kind":"get","var":"Loom_Target1","scope":"local"},
     {"op":"node","graph":"Scaled","id":"Scaled/get6","kind":"get","var":"Items","scope":"self"},
     {"op":"node","graph":"Scaled","id":"Scaled/get7","kind":"get","var":"Loom_Target1","scope":"local"},
-    {"op":"node","graph":"Scaled","id":"Scaled/item8","kind":"array_get"},
+    {"op":"node","graph":"Scaled","id":"Scaled/item8","kind":"generic","class":"/Script/BlueprintGraph.K2Node_GetArrayItem"},
     {"op":"link","from":"Scaled/get6.Items","to":"Scaled/item8.Array"},
     {"op":"link","from":"Scaled/get7.Loom_Target1","to":"Scaled/item8.Dimension 1"},
     {"op":"node","graph":"Scaled","id":"Scaled/pure9","kind":"call","function":"/Script/Engine.KismetMathLibrary:Multiply_IntInt"},
@@ -158,7 +158,7 @@
     {"op":"link","from":"Scaled/get5.Loom_Target1","to":"Scaled/call10.Index"},
     {"op":"link","from":"Scaled/pure9.ReturnValue","to":"Scaled/call10.Item"},
     {"op":"node","graph":"Scaled","id":"Scaled/get11","kind":"get","var":"Items","scope":"self"},
-    {"op":"node","graph":"Scaled","id":"Scaled/item12","kind":"array_get"},
+    {"op":"node","graph":"Scaled","id":"Scaled/item12","kind":"generic","class":"/Script/BlueprintGraph.K2Node_GetArrayItem"},
     {"op":"link","from":"Scaled/get11.Items","to":"Scaled/item12.Array"},
     {"op":"default","pin":"Scaled/item12.Dimension 1","value":"1"},
     {"op":"node","graph":"Scaled","id":"Scaled/get13","kind":"get","var":"Picks","scope":"self"},

@@ -1,0 +1,6 @@
+{
+  "blueprint": "/Game/Loom/Examples/saved/BP_LoomSaved",
+  "cases": [
+    {"name": "a saved property no panel shows, given a default", "call": "Read", "expect": {"Group": "7"}}
+  ]
+}

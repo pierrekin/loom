@@ -31,7 +31,7 @@ fn Change() {
 }
 
 fn Load() {
-    let class = Engine.load()
+    let class = load(Engine)
     Loaded = KismetSystemLibrary.IsValidClass(class)
     Seen = string(Engine)
 }

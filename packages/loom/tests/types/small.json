@@ -1,9 +1,36 @@
 {
+ "marks_expose_on_spawn": true,
  "classes": {
+  "/Script/Niagara.NiagaraDataInterface": {"super": "/Script/CoreUObject.Object", "abstract": true, "properties": {}, "functions": {}},
+  "/Script/Niagara.NiagaraDataInterfaceCurve": {"super": "/Script/Niagara.NiagaraDataInterface", "properties": {"bUseLUT": {"type": "bool"}}, "functions": {}},
+  "/Script/Niagara.NiagaraSystem": {"super": "/Script/CoreUObject.Object", "properties": {}, "functions": {}},
+  "/Script/GeometryFramework.DynamicMeshComponent": {"super": "/Script/Engine.SceneComponent", "properties": {"MeshObject": {"type": "object:/Script/GeometryFramework.DynamicMesh", "edit_only": true}}, "functions": {}},
+  "/Script/GeometryFramework.DynamicMesh": {"super": "/Script/CoreUObject.Object", "properties": {"bEnableMeshGenerator": {"type": "bool", "edit_only": true}}, "functions": {}},
+  "/Game/Lib/BP_Meshed.BP_Meshed_C": {"super": "/Script/Engine.Actor", "properties": {"M": {"type": "object:/Script/GeometryFramework.DynamicMeshComponent"}}, "functions": {}},
+  "/Script/Niagara.NiagaraComponent": {"super": "/Script/Engine.SceneComponent", "properties": {"Asset": {"type": "object:/Script/Niagara.NiagaraSystem", "edit_only": true}, "TemplateParameterOverrides": {"type": "fields:Asset", "edit_only": true}}, "functions": {}},
+  "/Script/Engine.KismetNodeHelperLibrary": {"super": "/Script/Engine.BlueprintFunctionLibrary", "properties": {}, "functions": {"GetEnumeratorName": {"flags": ["pure", "static", "internal"], "params": [{"dir": "in", "name": "Enum", "type": "object:/Script/CoreUObject.Enum"}, {"dir": "in", "name": "EnumeratorValue", "type": "byte"}, {"dir": "return", "name": "ReturnValue", "type": "name"}]}, "GetEnumeratorUserFriendlyName": {"flags": ["pure", "static", "internal"], "params": [{"dir": "in", "name": "Enum", "type": "object:/Script/CoreUObject.Enum"}, {"dir": "in", "name": "EnumeratorValue", "type": "byte"}, {"dir": "return", "name": "ReturnValue", "type": "string"}]}}},
   "/Script/Engine.KismetArrayLibrary": {"super": "/Script/Engine.BlueprintFunctionLibrary", "properties": {}, "functions": {"SortStringArray": {"flags": ["static"], "params": [{"type": "array<string>", "name": "TargetArray", "dir": "ref"}, {"type": "bool", "name": "bStableSort", "dir": "in", "default": "false"}, {"type": "enum:/Script/Engine.EArraySortOrder", "name": "SortOrder", "dir": "in", "default": "Ascending"}]}, "SortNameArray": {"flags": ["static"], "params": [{"type": "array<name>", "name": "TargetArray", "dir": "ref"}, {"type": "bool", "name": "bStableSort", "dir": "in", "default": "false"}, {"type": "bool", "name": "bLexicalSort", "dir": "in", "default": "true"}, {"type": "enum:/Script/Engine.EArraySortOrder", "name": "SortOrder", "dir": "in", "default": "Ascending"}]}, "SortIntArray": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "ref"}, {"type": "bool", "name": "bStableSort", "dir": "in", "default": "false"}, {"type": "enum:/Script/Engine.EArraySortOrder", "name": "SortOrder", "dir": "in", "default": "Ascending"}]}, "SortInt64Array": {"flags": ["static"], "params": [{"type": "array<int64>", "name": "TargetArray", "dir": "ref"}, {"type": "bool", "name": "bStableSort", "dir": "in", "default": "false"}, {"type": "enum:/Script/Engine.EArraySortOrder", "name": "SortOrder", "dir": "in", "default": "Ascending"}]}, "SortFloatArray": {"flags": ["static"], "params": [{"type": "array<float>", "name": "TargetArray", "dir": "ref"}, {"type": "bool", "name": "bStableSort", "dir": "in", "default": "false"}, {"type": "enum:/Script/Engine.EArraySortOrder", "name": "SortOrder", "dir": "in", "default": "Ascending"}]}, "SortByteArray": {"flags": ["static"], "params": [{"type": "array<byte>", "name": "TargetArray", "dir": "ref"}, {"type": "bool", "name": "bStableSort", "dir": "in", "default": "false"}, {"type": "enum:/Script/Engine.EArraySortOrder", "name": "SortOrder", "dir": "in", "default": "Ascending"}]}, "SetArrayPropertyByName": {"flags": ["static", "internal"], "params": [{"type": "object:/Script/CoreUObject.Object", "name": "Object", "dir": "in"}, {"type": "name", "name": "PropertyName", "dir": "in"}, {"type": "array<int>", "name": "Value", "dir": "in", "wired": true, "generic": "container"}]}, "FilterArray": {"flags": ["static"], "determines_output_type": "FilterClass", "params": [{"type": "array<object:/Script/Engine.Actor>", "name": "TargetArray", "dir": "in", "wired": true}, {"type": "class:/Script/Engine.Actor", "name": "FilterClass", "dir": "in"}, {"type": "array<object:/Script/Engine.Actor>", "name": "FilteredArray", "dir": "out"}]}, "Array_Swap": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "FirstIndex", "dir": "in"}, {"type": "int", "name": "SecondIndex", "dir": "in"}]}, "Array_ShuffleFromStream": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "struct:/Script/CoreUObject.RandomStream", "name": "RandomStream", "dir": "ref"}]}, "Array_Shuffle": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}]}, "Array_Set": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "Index", "dir": "in"}, {"type": "int", "name": "Item", "dir": "in", "generic": "item"}, {"type": "bool", "name": "bSizeToFit", "dir": "in"}]}, "Array_Reverse": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}]}, "Array_Resize": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "Size", "dir": "in"}]}, "Array_RemoveItem": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "Item", "dir": "in", "generic": "item"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Array_Remove": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "IndexToRemove", "dir": "in"}]}, "Array_RandomFromStream": {"flags": ["pure", "static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "struct:/Script/CoreUObject.RandomStream", "name": "RandomStream", "dir": "ref"}, {"type": "int", "name": "OutItem", "dir": "out", "generic": "item"}, {"type": "int", "name": "OutIndex", "dir": "out"}]}, "Array_Random": {"flags": ["pure", "static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "OutItem", "dir": "out", "generic": "item"}, {"type": "int", "name": "OutIndex", "dir": "out"}]}, "Array_Length": {"flags": ["pure", "static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "ReturnValue", "dir": "return"}]}, "Array_LastIndex": {"flags": ["pure", "static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "ReturnValue", "dir": "return"}]}, "Array_IsValidIndex": {"flags": ["pure", "static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "IndexToTest", "dir": "in"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Array_IsNotEmpty": {"flags": ["pure", "static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Array_IsEmpty": {"flags": ["pure", "static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Array_Insert": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "NewItem", "dir": "in", "generic": "item"}, {"type": "int", "name": "Index", "dir": "in"}]}, "Array_Identical": {"flags": ["pure", "static"], "params": [{"type": "array<int>", "name": "ArrayA", "dir": "in", "wired": true, "generic": "container"}, {"type": "array<int>", "name": "ArrayB", "dir": "in", "wired": true, "generic": "container"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Array_Get": {"flags": ["pure", "static", "internal"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "Index", "dir": "in"}, {"type": "int", "name": "Item", "dir": "out", "generic": "item"}]}, "Array_Find": {"flags": ["pure", "static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "ItemToFind", "dir": "in", "generic": "item"}, {"type": "int", "name": "ReturnValue", "dir": "return"}]}, "Array_Contains": {"flags": ["pure", "static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "ItemToFind", "dir": "in", "generic": "item"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Array_Clear": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}]}, "Array_Append": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "array<int>", "name": "SourceArray", "dir": "in", "wired": true, "generic": "container"}]}, "Array_AddUnique": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "NewItem", "dir": "in", "generic": "item"}, {"type": "int", "name": "ReturnValue", "dir": "return"}]}, "Array_Add": {"flags": ["static"], "params": [{"type": "array<int>", "name": "TargetArray", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "NewItem", "dir": "in", "generic": "item"}, {"type": "int", "name": "ReturnValue", "dir": "return"}]}}},
   "/Script/Engine.BlueprintSetLibrary": {"super": "/Script/Engine.BlueprintFunctionLibrary", "properties": {}, "functions": {"SetSetPropertyByName": {"flags": ["static", "internal"], "params": [{"type": "object:/Script/CoreUObject.Object", "name": "Object", "dir": "in"}, {"type": "name", "name": "PropertyName", "dir": "in"}, {"type": "set<int>", "name": "Value", "dir": "in", "wired": true, "generic": "container"}]}, "Set_Union": {"flags": ["static"], "params": [{"type": "set<int>", "name": "A", "dir": "in", "wired": true, "generic": "container"}, {"type": "set<int>", "name": "B", "dir": "in", "wired": true, "generic": "container"}, {"type": "set<int>", "name": "Result", "dir": "out", "generic": "container"}]}, "Set_ToArray": {"flags": ["static"], "params": [{"type": "set<int>", "name": "A", "dir": "in", "wired": true, "generic": "container"}, {"type": "array<int>", "name": "Result", "dir": "out", "generic": "item"}]}, "Set_RemoveItems": {"flags": ["static"], "params": [{"type": "set<int>", "name": "TargetSet", "dir": "in", "wired": true, "generic": "container"}, {"type": "array<int>", "name": "Items", "dir": "in", "generic": "item"}]}, "Set_Remove": {"flags": ["static"], "params": [{"type": "set<int>", "name": "TargetSet", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "Item", "dir": "in", "generic": "item"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Set_Length": {"flags": ["pure", "static"], "params": [{"type": "set<int>", "name": "TargetSet", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "ReturnValue", "dir": "return"}]}, "Set_IsNotEmpty": {"flags": ["pure", "static"], "params": [{"type": "set<int>", "name": "TargetSet", "dir": "in", "wired": true, "generic": "container"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Set_IsEmpty": {"flags": ["pure", "static"], "params": [{"type": "set<int>", "name": "TargetSet", "dir": "in", "wired": true, "generic": "container"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Set_Intersection": {"flags": ["static"], "params": [{"type": "set<int>", "name": "A", "dir": "in", "wired": true, "generic": "container"}, {"type": "set<int>", "name": "B", "dir": "in", "wired": true, "generic": "container"}, {"type": "set<int>", "name": "Result", "dir": "out", "generic": "container"}]}, "Set_GetLastIndex": {"flags": ["pure", "static"], "params": [{"type": "set<int>", "name": "TargetSet", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "ReturnValue", "dir": "return"}]}, "Set_GetItemByIndex": {"flags": ["pure", "static"], "params": [{"type": "set<int>", "name": "TargetSet", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "Index", "dir": "in"}, {"type": "int", "name": "Item", "dir": "out", "generic": "item"}]}, "Set_Difference": {"flags": ["static"], "params": [{"type": "set<int>", "name": "A", "dir": "in", "wired": true, "generic": "container"}, {"type": "set<int>", "name": "B", "dir": "in", "wired": true, "generic": "container"}, {"type": "set<int>", "name": "Result", "dir": "out", "generic": "container"}]}, "Set_Contains": {"flags": ["pure", "static"], "params": [{"type": "set<int>", "name": "TargetSet", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "ItemToFind", "dir": "in", "generic": "item"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Set_Clear": {"flags": ["static"], "params": [{"type": "set<int>", "name": "TargetSet", "dir": "in", "wired": true, "generic": "container"}]}, "Set_AddItems": {"flags": ["static"], "params": [{"type": "set<int>", "name": "TargetSet", "dir": "in", "wired": true, "generic": "container"}, {"type": "array<int>", "name": "NewItems", "dir": "in", "generic": "item"}]}, "Set_Add": {"flags": ["static"], "params": [{"type": "set<int>", "name": "TargetSet", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "NewItem", "dir": "in", "generic": "item"}]}}},
   "/Script/Engine.BlueprintMapLibrary": {"super": "/Script/Engine.BlueprintFunctionLibrary", "properties": {}, "functions": {"SetMapPropertyByName": {"flags": ["static", "internal"], "params": [{"type": "object:/Script/CoreUObject.Object", "name": "Object", "dir": "in"}, {"type": "name", "name": "PropertyName", "dir": "in"}, {"type": "map<int,int>", "name": "Value", "dir": "in", "wired": true, "generic": "container"}]}, "Map_Values": {"flags": ["static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}, {"type": "array<int>", "name": "Values", "dir": "out", "generic": "value"}]}, "Map_Remove": {"flags": ["static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "Key", "dir": "in", "generic": "key"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Map_Length": {"flags": ["pure", "static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "ReturnValue", "dir": "return"}]}, "Map_Keys": {"flags": ["static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}, {"type": "array<int>", "name": "Keys", "dir": "out", "generic": "key"}]}, "Map_IsNotEmpty": {"flags": ["pure", "static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Map_IsEmpty": {"flags": ["pure", "static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Map_GetLastIndex": {"flags": ["pure", "static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "ReturnValue", "dir": "return"}]}, "Map_GetKeyValueByIndex": {"flags": ["pure", "static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "Index", "dir": "in"}, {"type": "int", "name": "Key", "dir": "out", "generic": "key"}, {"type": "int", "name": "Value", "dir": "out", "generic": "value"}]}, "Map_Find": {"flags": ["pure", "static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "Key", "dir": "in", "generic": "key"}, {"type": "int", "name": "Value", "dir": "out", "generic": "value"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Map_Contains": {"flags": ["pure", "static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "Key", "dir": "in", "generic": "key"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "Map_Clear": {"flags": ["static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}]}, "Map_Add": {"flags": ["static"], "params": [{"type": "map<int,int>", "name": "TargetMap", "dir": "in", "wired": true, "generic": "container"}, {"type": "int", "name": "Key", "dir": "in", "generic": "key"}, {"type": "int", "name": "Value", "dir": "in", "generic": "value"}]}}},
-  "/Script/UMG.HorizontalBox": {"properties": {}, "functions": {}},
+  "/Script/UMG.HorizontalBox": {"super": "/Script/UMG.Widget", "properties": {}, "functions": {}},
+  "/Script/Engine.DataTable": {"super": "/Script/CoreUObject.Object", "properties": {}, "functions": {}},
+  "/Script/Engine.DataTableFunctionLibrary": {"super": "/Script/Engine.BlueprintFunctionLibrary", "properties": {}, "functions": {"GetDataTableRowFromName": {"flags": ["static", "internal"], "params": [{"dir": "in", "name": "Table", "type": "object:/Script/Engine.DataTable"}, {"dir": "in", "name": "RowName", "type": "name"}, {"dir": "out", "name": "OutRow", "type": "struct:/Script/Engine.TableRowBase"}, {"dir": "return", "name": "ReturnValue", "type": "bool"}]}}},
+  "/Script/Engine.DataDrivenCVarEngineSubsystem": {"super": "/Script/Engine.EngineSubsystem", "properties": {}, "functions": {}},
+  "/Script/UMG.PanelWidget": {"super": "/Script/UMG.Widget", "properties": {}, "functions": {}},
+  "/Script/UMG.CanvasPanel": {"super": "/Script/UMG.PanelWidget", "slot": "/Script/UMG.CanvasPanelSlot", "properties": {}, "functions": {}},
+  "/Script/UMG.CanvasPanelSlot": {"super": "/Script/CoreUObject.Object", "properties": {"LayoutData": {"type": "struct:/Script/UMG.AnchorData"}}, "functions": {}},
+  "/Script/UMG.Widget": {"super": "/Script/CoreUObject.Object", "properties": {"Visibility": {"type": "enum:/Script/UMG.ESlateVisibility"}, "VisibilityDelegate": {"type": "delegate:/Script/UMG.Widget:GetSlateVisibility__DelegateSignature", "signature": [{"name": "ReturnValue", "type": "enum:/Script/UMG.ESlateVisibility", "dir": "return"}], "edit_only": true}}, "functions": {"GetOwningPlayer": {"flags": ["pure", "const"], "params": [{"dir": "return", "name": "ReturnValue", "type": "object:/Script/Engine.PlayerController"}]}}},
+  "/Script/UMG.DragDropOperation": {"super": "/Script/CoreUObject.Object", "properties": {"DefaultDragVisual": {"type": "object:/Script/UMG.Widget", "read_only": true, "expose_on_spawn": true}, "Payload": {"type": "object:/Script/CoreUObject.Object", "expose_on_spawn": true}, "OnDrop": {"type": "multicast_delegate", "signature": [{"name": "Operation", "type": "object:/Script/UMG.DragDropOperation", "dir": "in"}]}}, "functions": {}},
+  "/Script/UMG.Button": {"super": "/Script/UMG.Widget", "properties": {"OnClicked": {"signature": [], "type": "multicast_delegate"}}, "functions": {}},
+  "/Script/UMG.Border": {"super": "/Script/UMG.Widget", "properties": {"OnMouseButtonDownEvent": {"type": "delegate:/Script/UMG.Widget:OnPointerEvent__DelegateSignature", "signature": [{"name": "X", "type": "int", "dir": "in"}, {"name": "Why", "type": "string", "dir": "in", "const_ref": true}, {"name": "ReturnValue", "type": "bool", "dir": "return"}]}}, "functions": {}},
+  "/Script/UMG.NamedSlot": {"super": "/Script/UMG.Widget", "properties": {"SlotGuid": {"type": "struct:/Script/CoreUObject.Guid"}}, "functions": {}},
+  "/Script/Engine.Blueprint": {"super": "/Script/CoreUObject.Object", "properties": {"BlueprintDescription": {"type": "string", "edit_only": true}}, "functions": {}},
+  "/Script/UMGEditor.WidgetBlueprint": {"super": "/Script/Engine.Blueprint", "properties": {"bCanCallInitializedWithoutPlayerContext": {"type": "bool", "edit_only": true}}, "functions": {}},
+  "/Script/UMG.UserWidget": {"super": "/Script/UMG.Widget", "properties": {}, "functions": {"OnMouseButtonDown": {"flags": ["event", "not_callable"], "params": [{"dir": "in", "name": "MyGeometry", "type": "struct:/Script/SlateCore.Geometry"}, {"const_ref": true, "dir": "in", "name": "MouseEvent", "type": "struct:/Script/SlateCore.PointerEvent", "wired": true}, {"dir": "return", "name": "ReturnValue", "type": "struct:/Script/UMG.EventReply"}]}, "OnPaint": {"flags": ["const", "event", "not_callable"], "params": [{"dir": "ref", "name": "Context", "type": "struct:/Script/UMG.PaintContext"}]}}},
+  "/Script/Engine.PlayerController": {"super": "/Script/Engine.Controller", "properties": {}, "functions": {"IsInputKeyDown": {"flags": ["pure", "const"], "params": [{"dir": "in", "name": "Key", "type": "struct:/Script/InputCore.Key"}, {"dir": "return", "name": "ReturnValue", "type": "bool"}]}}},
+  "/Script/Test.Agent": {"super": "/Script/Engine.Actor", "properties": {"State": {"type": "struct:/Script/Test.Trait", "read_only": true}, "Size": {"type": "struct:/Script/CoreUObject.Vector2D", "read_only": true}, "Extent": {"type": "struct:/Script/SlateCore.DeprecateSlateVector2D"}, "Side": {"type": "enum:/Script/Test.ESide"}, "Names": {"type": "array<name>", "read_only": true}, "Look": {"type": "struct:/Script/Test.Trait"}}, "functions": {}},
+  "/Script/Engine.SubsystemBlueprintLibrary": {"super": "/Script/Engine.BlueprintFunctionLibrary", "properties": {}, "functions": {"GetEngineSubsystem": {"flags": ["pure", "static", "internal"], "params": [{"dir": "in", "name": "Class", "type": "class:/Script/Engine.EngineSubsystem"}, {"dir": "return", "name": "ReturnValue", "type": "object:/Script/Engine.EngineSubsystem"}]}}},
+  "/Script/UMG.WidgetBlueprintLibrary": {"super": "/Script/Engine.BlueprintFunctionLibrary", "properties": {}, "functions": {"DrawLine": {"flags": ["static"], "params": [{"dir": "ref", "name": "Context", "type": "struct:/Script/UMG.PaintContext"}, {"dir": "in", "name": "PositionA", "type": "struct:/Script/CoreUObject.Vector2D"}, {"dir": "in", "name": "PositionB", "type": "struct:/Script/CoreUObject.Vector2D"}, {"default": "(R=1.000000,G=1.000000,B=1.000000,A=1.000000)", "dir": "in", "name": "Tint", "type": "struct:/Script/CoreUObject.LinearColor"}, {"default": "true", "dir": "in", "name": "bAntiAlias", "type": "bool"}, {"default": "1.000000", "dir": "in", "name": "Thickness", "type": "float32"}]}, "Create": {"flags": ["static", "internal", "world_context"], "params": [{"dir": "in", "name": "WorldContextObject", "type": "object:/Script/CoreUObject.Object"}, {"dir": "in", "name": "WidgetType", "type": "class:/Script/UMG.UserWidget"}, {"dir": "in", "name": "OwningPlayer", "type": "object:/Script/Engine.PlayerController"}, {"dir": "return", "name": "ReturnValue", "type": "object:/Script/UMG.UserWidget"}], "world_context": "WorldContextObject"}}},
   "/Script/CoreUObject.Object": {
    "abstract": true,
    "functions": {
@@ -26,6 +53,8 @@
   },
   "/Script/Engine.Actor": {
    "functions": {
+    "UserConstructionScript": {"flags": ["event", "not_callable", "internal"], "params": []},
+    "GetRayTracingGroupId": {"flags": ["pure", "const"], "params": [{"dir": "return", "name": "ReturnValue", "type": "int"}]},
     "GetActorTimeDilation": {
      "flags": [
       "pure",
@@ -83,6 +112,7 @@
     }
    },
    "properties": {
+    "RayTracingGroupId": {"edit_only": true, "type": "int"},
     "CustomTimeDilation": {
      "type": "float32"
     },
@@ -124,6 +154,10 @@
   },
   "/Script/Engine.GameplayStatics": {
    "functions": {
+    "BeginDeferredActorSpawnFromClass": {"flags": ["static", "internal", "world_context"], "params": [{"dir": "in", "name": "WorldContextObject", "type": "object:/Script/CoreUObject.Object"}, {"dir": "in", "name": "ActorClass", "type": "class:/Script/Engine.Actor"}, {"const_ref": true, "dir": "in", "name": "SpawnTransform", "type": "struct:/Script/CoreUObject.Transform", "wired": true}, {"default": "Undefined", "dir": "in", "name": "CollisionHandlingOverride", "type": "enum:/Script/Engine.ESpawnActorCollisionHandlingMethod"}, {"default": "None", "dir": "in", "name": "Owner", "type": "object:/Script/Engine.Actor"}, {"default": "MultiplyWithRoot", "dir": "in", "name": "TransformScaleMethod", "type": "enum:/Script/Engine.ESpawnActorScaleMethod"}, {"dir": "return", "name": "ReturnValue", "type": "object:/Script/Engine.Actor"}], "world_context": "WorldContextObject"},
+    "FinishSpawningActor": {"flags": ["static", "internal"], "params": [{"dir": "in", "name": "Actor", "type": "object:/Script/Engine.Actor"}, {"const_ref": true, "dir": "in", "name": "SpawnTransform", "type": "struct:/Script/CoreUObject.Transform", "wired": true}, {"default": "MultiplyWithRoot", "dir": "in", "name": "TransformScaleMethod", "type": "enum:/Script/Engine.ESpawnActorScaleMethod"}, {"dir": "return", "name": "ReturnValue", "type": "object:/Script/Engine.Actor"}]},
+    "SpawnObject": {"default_to_self": "Outer", "flags": ["static", "internal"], "params": [{"dir": "in", "name": "ObjectClass", "type": "class:/Script/CoreUObject.Object"}, {"dir": "in", "name": "Outer", "type": "object:/Script/CoreUObject.Object"}, {"dir": "return", "name": "ReturnValue", "type": "object:/Script/CoreUObject.Object"}]},
+    "GetPlayerController": {"flags": ["pure", "static", "world_context"], "params": [{"dir": "in", "name": "WorldContextObject", "type": "object:/Script/CoreUObject.Object"}, {"dir": "in", "name": "PlayerIndex", "type": "int"}, {"dir": "return", "name": "ReturnValue", "type": "object:/Script/Engine.PlayerController"}], "world_context": "WorldContextObject"},
     "GetObjectClass": {
      "determines_output_type": "Object",
      "flags": ["pure", "static"],
@@ -173,7 +207,9 @@
    "super": "/Script/Engine.BlueprintFunctionLibrary"
   },
   "/Script/Engine.KismetMathLibrary": {
-   "functions": {
+   "functions": {"Conv_IntToByte": {"flags": ["pure", "static"], "params": [{"dir": "in", "name": "InInt", "type": "int"}, {"dir": "return", "name": "ReturnValue", "type": "byte"}]}, 
+    "MakeTransform": {"flags": ["pure", "static"], "params": [{"dir": "in", "name": "Location", "type": "struct:/Script/CoreUObject.Vector"}, {"dir": "in", "name": "Rotation", "type": "struct:/Script/CoreUObject.Rotator"}, {"default": "1.000000,1.000000,1.000000", "dir": "in", "name": "Scale", "type": "struct:/Script/CoreUObject.Vector"}, {"dir": "return", "name": "ReturnValue", "type": "struct:/Script/CoreUObject.Transform"}]},
+    "BreakTransform": {"flags": ["pure", "static"], "params": [{"const_ref": true, "dir": "in", "name": "InTransform", "type": "struct:/Script/CoreUObject.Transform", "wired": true}, {"dir": "out", "name": "Location", "type": "struct:/Script/CoreUObject.Vector"}, {"dir": "out", "name": "Rotation", "type": "struct:/Script/CoreUObject.Rotator"}, {"dir": "out", "name": "Scale", "type": "struct:/Script/CoreUObject.Vector"}]},
     "NotEqual_NameName": {"flags": ["pure", "static"], "params": [{"type": "name", "name": "A", "dir": "in"}, {"type": "name", "name": "B", "dir": "in"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]},
     "EqualEqual_NameName": {"flags": ["pure", "static"], "params": [{"type": "name", "name": "A", "dir": "in"}, {"type": "name", "name": "B", "dir": "in"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]},
     "And_IntInt": {"flags": ["pure", "static"], "params": [{"dir": "in", "name": "A", "type": "int"}, {"dir": "in", "name": "B", "type": "int"}, {"dir": "return", "name": "ReturnValue", "type": "int"}]},
@@ -181,7 +217,7 @@
     "Conv_ByteToInt": {"flags": ["pure", "static"], "params": [{"type": "byte", "name": "InByte", "dir": "in"}, {"type": "int", "name": "ReturnValue", "dir": "return"}]},
     "EqualEqual_ByteByte": {"flags": ["pure", "static"], "params": [{"type": "byte", "name": "A", "dir": "in"}, {"type": "byte", "name": "B", "dir": "in"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]},
     "NotEqual_ByteByte": {"flags": ["pure", "static"], "params": [{"type": "byte", "name": "A", "dir": "in"}, {"type": "byte", "name": "B", "dir": "in"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]},
-    "EqualEqual_ObjectObject": {"flags": ["pure", "static"], "params": [{"type": "object:/Script/CoreUObject.Object", "name": "A", "dir": "in"}, {"type": "object:/Script/CoreUObject.Object", "name": "B", "dir": "in"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]},
+    "EqualEqual_ClassClass": {"flags": ["pure", "static"], "params": [{"type": "class:/Script/CoreUObject.Object", "name": "A", "dir": "in"}, {"type": "class:/Script/CoreUObject.Object", "name": "B", "dir": "in"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "NotEqual_ClassClass": {"flags": ["pure", "static"], "params": [{"type": "class:/Script/CoreUObject.Object", "name": "A", "dir": "in"}, {"type": "class:/Script/CoreUObject.Object", "name": "B", "dir": "in"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]}, "EqualEqual_ObjectObject": {"flags": ["pure", "static"], "params": [{"type": "object:/Script/CoreUObject.Object", "name": "A", "dir": "in"}, {"type": "object:/Script/CoreUObject.Object", "name": "B", "dir": "in"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]},
     "NotEqual_ObjectObject": {"flags": ["pure", "static"], "params": [{"type": "object:/Script/CoreUObject.Object", "name": "A", "dir": "in"}, {"type": "object:/Script/CoreUObject.Object", "name": "B", "dir": "in"}, {"type": "bool", "name": "ReturnValue", "dir": "return"}]},
     "Add_DoubleDouble": {
      "flags": [
@@ -1025,6 +1061,24 @@
       }
      ]
     },
+    "Conv_ByteToString": {
+     "flags": [
+      "pure",
+      "static"
+     ],
+     "params": [
+      {
+       "dir": "in",
+       "name": "InByte",
+       "type": "byte"
+      },
+      {
+       "dir": "return",
+       "name": "ReturnValue",
+       "type": "string"
+      }
+     ]
+    },
     "Conv_NameToString": {
      "flags": [
       "pure",
@@ -1113,6 +1167,7 @@
   },
   "/Script/Engine.KismetSystemLibrary": {
    "functions": {
+    "SetStructurePropertyByName": {"flags": ["static", "internal"], "params": [{"type": "object:/Script/CoreUObject.Object", "name": "Object", "dir": "in"}, {"type": "name", "name": "PropertyName", "dir": "in"}, {"type": "struct:/Script/Engine.GenericStruct", "name": "Value", "dir": "in", "const_ref": true}]}, "SetObjectPropertyByName": {"flags": ["static", "internal"], "params": [{"dir": "in", "name": "Object", "type": "object:/Script/CoreUObject.Object"}, {"dir": "in", "name": "PropertyName", "type": "name"}, {"dir": "in", "name": "Value", "type": "object:/Script/CoreUObject.Object"}]},
     "Delay": {
      "flags": ["static", "latent", "world_context"],
      "params": [
@@ -1144,7 +1199,7 @@
       {"type": "object:/Script/CoreUObject.Object", "name": "ReturnValue", "dir": "return"}
      ]
     },
-    "Conv_ClassToSoftClassReference": {
+    "MakeLiteralByte": {"flags": ["pure", "static"], "params": [{"dir": "in", "name": "Value", "type": "byte"}, {"dir": "return", "name": "ReturnValue", "type": "byte"}]}, "Conv_ClassToSoftClassReference": {
      "flags": ["pure", "static", "internal"],
      "params": [
       {"type": "class:/Script/CoreUObject.Object", "name": "Class", "dir": "in", "wired": true},
@@ -1257,6 +1312,21 @@
   "/Script/Test.Judges": {
    "super": "/Script/Engine.BlueprintFunctionLibrary",
    "functions": {
+    "MakeBadge": {
+     "flags": ["pure", "static"],
+     "params": [
+      {"dir": "in", "name": "Holder", "type": "object:/Script/Engine.Actor"},
+      {"dir": "in", "name": "Size", "type": "float"},
+      {"dir": "return", "name": "ReturnValue", "type": "struct:/Script/Test.Badge"}
+     ]
+    },
+    "Log": {
+     "flags": ["static"],
+     "params": [
+      {"dir": "in", "name": "Msg", "type": "string"},
+      {"dir": "in", "name": "bPrependDate", "type": "bool"}
+     ]
+    },
     "Judge": {
      "flags": ["static"],
      "params": [
@@ -1286,7 +1356,7 @@
    }
   },
   "/Script/Engine.KismetTextLibrary": {
-   "functions": {
+   "functions": {"Conv_IntToText": {"flags": ["pure", "static"], "params": [{"dir": "in", "name": "Value", "type": "int"}, {"default": "false", "dir": "in", "name": "bAlwaysSign", "type": "bool"}, {"default": "true", "dir": "in", "name": "bUseGrouping", "type": "bool"}, {"default": "1", "dir": "in", "name": "MinimumIntegralDigits", "type": "int"}, {"default": "324", "dir": "in", "name": "MaximumIntegralDigits", "type": "int"}, {"dir": "return", "name": "ReturnValue", "type": "text"}]}, "Conv_StringToText": {"flags": ["pure", "static"], "params": [{"dir": "in", "name": "InString", "type": "string"}, {"dir": "return", "name": "ReturnValue", "type": "text"}]}, 
     "Conv_TextToString": {
      "flags": [
       "pure",
@@ -1369,14 +1439,18 @@
   },
   "/Script/Engine.ActorComponent": {
    "super": "/Script/CoreUObject.Object",
+   "properties": {"ComponentTags": {"type": "array<name>"}},
    "functions": {
     "ToggleActive": {"flags": [], "params": []},
     "IsActive": {"flags": ["pure", "const"], "params": [{"dir": "return", "name": "ReturnValue", "type": "bool"}]}
    }
   },
   "/Script/Engine.SceneComponent": {
+   "properties": {"RelativeLocation": {"read_only": true, "type": "struct:/Script/CoreUObject.Vector"}},
    "super": "/Script/Engine.ActorComponent"
   },
+  "/Game/Lib/BP_Copier.BP_Copier_C": {"super": "/Script/Engine.Actor", "properties": {"C": {"type": "object:/Game/Lib/Copies.Copies_C"}}, "functions": {}},
+  "/Game/Lib/BP_Pivoted.BP_Pivoted_C": {"super": "/Script/Engine.Actor", "properties": {"Pivot": {"type": "object:/Script/Engine.SceneComponent"}}, "functions": {}},
   "/Game/Lib/Copies.Copies_C": {
    "super": "/Script/Engine.ActorComponent",
    "properties": {
@@ -1462,9 +1536,38 @@
   }
  },
  "enums": {
-  "/Script/Engine.ETickingGroup": ["TG_PrePhysics", "TG_StartPhysics", "TG_DuringPhysics", "TG_EndPhysics", "TG_PostPhysics", "TG_PostUpdateWork", "TG_LastDemotable", "TG_NewlySpawned"]
+  "/Script/Engine.ESpawnActorCollisionHandlingMethod": ["Undefined", "AlwaysSpawn", "AdjustIfPossibleButAlwaysSpawn", "AdjustIfPossibleButDontSpawnIfColliding", "DontSpawnIfColliding"],
+  "/Script/Engine.ESpawnActorScaleMethod": ["OverrideRootScale", "MultiplyWithRoot", "SelectDefaultAtRuntime"],
+  "/Script/Engine.ETickingGroup": ["TG_PrePhysics", "TG_StartPhysics", "TG_DuringPhysics", "TG_EndPhysics", "TG_PostPhysics", "TG_PostUpdateWork", "TG_LastDemotable", "TG_NewlySpawned"],
+  "/Script/Engine.EArraySortOrder": ["Ascending", "Descending"],
+  "/Script/UMG.ESlateVisibility": ["Visible", "Collapsed", "Hidden", "HitTestInvisible", "SelfHitTestInvisible"],
+  "/Script/Test.ESide": ["Open", "Closed"]
  },
  "structs": {
+  "/Script/UMG.AnchorData": {"fields": {"Offsets": {"type": "struct:/Script/SlateCore.Margin"}}},
+  "/Script/SlateCore.Margin": {"fields": {"Bottom": {"type": "float32"}, "Left": {"type": "float32"}, "Right": {"type": "float32"}, "Top": {"type": "float32"}}},
+  "/Script/SlateCore.Geometry": {"fields": {}},
+  "/Script/SlateCore.PointerEvent": {"fields": {}},
+  "/Script/UMG.EventReply": {"fields": {}},
+  "/Game/FX/NS_Sparks.NS_Sparks": {"asset": true, "fields": {"Rate": {"type": "float32"}, "Count": {"type": "int"}, "On": {"type": "bool"}, "Tint": {"type": "struct:/Script/CoreUObject.LinearColor"}, "Offset": {"type": "struct:/Script/CoreUObject.Vector"}, "Mesh": {"type": "object:/Script/CoreUObject.Object"}, "Curve": {"type": "object:/Script/Niagara.NiagaraDataInterfaceCurve"}}},
+  "/Script/GameplayTags.GameplayTagTableRow": {"fields": {"DevComment": {"read_only": true, "type": "string"}, "Tag": {"read_only": true, "type": "name"}}},
+  "/Script/UMG.PaintContext": {"fields": {}},
+  "/Script/Engine.TableRowBase": {"fields": {}},
+  "/Script/SlateCore.DeprecateSlateVector2D": {"fields": {"X": {"type": "float32", "edit_only": true}, "Y": {"type": "float32", "edit_only": true}}, "native_break": "/Script/Engine.KismetMathLibrary.BreakVector2D", "native_make": "/Script/Engine.KismetMathLibrary.MakeVector2D"},
+  "/Script/Engine.GenericStruct": {"fields": {}},
+  "/Script/InputCore.Key": {"fields": {"KeyName": {"edit_only": true, "type": "name"}}},
+  "/Script/Test.Ledger": {"fields": {"Entries": {"type": "map<enum:/Script/Test.ESide,int>"}, "Count": {"type": "int"}}},
+  "/Script/CoreUObject.AssetData": {"fields": {"ObjectPath": {"type": "name", "edit_only": true}, "PackageName": {"type": "name", "read_only": true}, "PackagePath": {"type": "name", "read_only": true}, "AssetName": {"type": "name", "read_only": true}, "AssetClass": {"type": "name", "read_only": true}, "AssetClassPath": {"type": "struct:/Script/CoreUObject.TopLevelAssetPath", "read_only": true}}},
+  "/Script/CoreUObject.TopLevelAssetPath": {"fields": {"PackageName": {"type": "name", "read_only": true}, "AssetName": {"type": "name", "read_only": true}}},
+  "/Script/Test.Badge": {"fields": {"Holder": {"type": "object:/Script/Engine.Actor"}, "Size": {"type": "float"}}, "native_make": "/Script/Test.Judges.MakeBadge"},
+  "/Script/Test.Trait": {"fields": {"Title": {"type": "string"}, "Side": {"type": "enum:/Script/Test.ESide"}}},
+  "/Script/Test.Swept": {"fields": {"Hits": {"type": "int"}, "Material": {"type": "weak:/Script/Engine.Actor", "edit_only": true}}},
+  "/Script/CoreUObject.Vector": {"fields": {"X": {"type": "float"}, "Y": {"type": "float"}, "Z": {"type": "float"}}},
+  "/Script/CoreUObject.Rotator": {"fields": {"Pitch": {"type": "float"}, "Yaw": {"type": "float"}, "Roll": {"type": "float"}}},
+  "/Script/CoreUObject.Color": {"fields": {"B": {"type": "byte"}, "G": {"type": "byte"}, "R": {"type": "byte"}, "A": {"type": "byte"}}},
+  "/Script/CoreUObject.Transform": {"fields": {"Rotation": {"type": "struct:/Script/CoreUObject.Quat"}, "Scale3D": {"type": "struct:/Script/CoreUObject.Vector"}, "Translation": {"type": "struct:/Script/CoreUObject.Vector"}}, "native_break": "/Script/Engine.KismetMathLibrary.BreakTransform", "native_make": "/Script/Engine.KismetMathLibrary.MakeTransform"},
+  "/Script/CoreUObject.Quat": {"fields": {"X": {"type": "float"}, "Y": {"type": "float"}, "Z": {"type": "float"}, "W": {"type": "float"}}},
+  "/Script/Test.Cell": {"fields": {"Flags": {"type": "uint16", "edit_only": true}, "Sides": {"type": "array<enum:/Script/Test.ESide>", "edit_only": true, "dim": 4}, "Cost": {"type": "float32", "edit_only": true}, "Mask": {"type": "uint64", "edit_only": true}, "Tilt": {"type": "int8", "edit_only": true}}},
   "/Script/CoreUObject.PerPlatformInt": {
    "fields": {
     "Default": {

@@ -9,6 +9,7 @@
     {"name": "an interface in a variable and a parameter", "call": "Held", "expect": {"return": "8.000000"}},
     {"name": "implements() of an object that does", "call": "ImplementedHere", "expect": {"return": "true"}},
     {"name": "implements() of an object that does not", "call": "ImplementedByAnother", "expect": {"return": "false"}},
-    {"name": "calls on an object that does not implement them do nothing", "call": "OnAnother", "set": {"Ticks": "0", "Elapsed": "0"}, "expect": {"return": "0.000000", "Ticks": "0", "Elapsed": "0.000000"}}
+    {"name": "calls on an object that does not implement them do nothing", "call": "OnAnother", "set": {"Ticks": "0", "Elapsed": "0"}, "expect": {"return": "0.000000", "Ticks": "0", "Elapsed": "0.000000"}},
+    {"name": "a set whose default is empty", "call": "KindCount", "expect": {"return": "0"}}
   ]
 }

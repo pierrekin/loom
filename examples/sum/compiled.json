@@ -1,5 +1,5 @@
 {
-  "version": 0,
+  "version": 1,
   "ops": [
     {"op":"blueprint","path":"/Game/Loom/Examples/sum/BP_LoomSum","parent":"/Script/Engine.Actor","source":"examples/sum/BP_LoomSum.lm"},
     {"op":"variable","name":"Total","type":"int","default":"0"},
@@ -16,7 +16,7 @@
     {"op":"node","graph":"Sum","id":"Sum/pure4","kind":"call","function":"/Script/Engine.KismetMathLibrary:LessEqual_IntInt"},
     {"op":"link","from":"Sum/get3.I","to":"Sum/pure4.A"},
     {"op":"link","from":"Sum/entry.N","to":"Sum/pure4.B"},
-    {"op":"node","graph":"Sum","id":"Sum/while5","kind":"branch"},
+    {"op":"node","graph":"Sum","id":"Sum/while5","kind":"generic","class":"/Script/BlueprintGraph.K2Node_IfThenElse"},
     {"op":"link","from":"Sum/set2.then","to":"Sum/while5.execute"},
     {"op":"link","from":"Sum/pure4.ReturnValue","to":"Sum/while5.Condition"},
     {"op":"node","graph":"Sum","id":"Sum/get6","kind":"get","var":"Total","scope":"self"},

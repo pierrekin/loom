@@ -23,6 +23,16 @@
 //! }
 //! ```
 //!
+//! Loom's own build writes `for item, i in items` with a single counter, which is the index:
+//!
+//! ```text
+//! index = 0
+//! while index < items.length() {
+//!     ...items[index]...
+//!     index = index + 1
+//! }
+//! ```
+//!
 //! Loom's `for item, i in items` and `for i in first..last` do the same, step for step, so a
 //! loop of either shape is written as one when that loses nothing: its counters are the
 //! function's own locals, nothing else reads or sets them, and nothing in the body starts the
@@ -38,12 +48,15 @@ const ITEM: &str = "arrayElement";
 
 /// Writes each loop of the macros' shapes in `body` as a `for`, where `locals` are the locals
 /// that the body alone holds, which a `for` may take over.
-pub fn recover(body: &mut Vec<Stmt>, locals: &HashSet<String>) {
+///
+/// `indices` are the counters loom's own build made for its `for`, which only it counts with: a
+/// Blueprint's own loop of that shape may walk a set or a map.
+pub fn recover(body: &mut Vec<Stmt>, locals: &HashSet<String>, indices: &HashSet<String>) {
     let mut tried = HashSet::new();
     loop {
         let mut next = body.clone();
         let item = item_name(body);
-        let Some(counter) = convert_first(&mut next, locals, &tried, &item) else { return };
+        let Some(counter) = convert_first(&mut next, locals, indices, &tried, &item) else { return };
         tried.insert(counter.counter.clone());
         if counter.stays_inside(&next) {
             *body = next;
@@ -52,11 +65,11 @@ pub fn recover(body: &mut Vec<Stmt>, locals: &HashSet<String>) {
 }
 
 /// The names a converted loop took over: they must now appear nowhere but in it.
-struct Converted {
+pub(super) struct Converted {
     /// For Each's counter, or For Loop's count, which the `for` names itself.
-    counter: String,
+    pub(super) counter: String,
     /// For Each's index, which the `for` names when the body reads it.
-    index: Option<String>,
+    pub(super) index: Option<String>,
 }
 
 impl Converted {
@@ -98,20 +111,20 @@ fn item_name(body: &[Stmt]) -> String {
 
 /// Converts the first loop of either shape, in the body or any block inside it, whose counter
 /// is not in `tried`.
-fn convert_first(block: &mut Vec<Stmt>, locals: &HashSet<String>, tried: &HashSet<String>, item: &str) -> Option<Converted> {
+fn convert_first(block: &mut Vec<Stmt>, locals: &HashSet<String>, indices: &HashSet<String>, tried: &HashSet<String>, item: &str) -> Option<Converted> {
     for k in 0..block.len() {
-        if let Some(done) = for_each(block, k, locals, tried, item).or_else(|| for_loop(block, k, locals, tried)) {
+        if let Some(done) = for_each(block, k, locals, tried, item).or_else(|| super::loom_built::for_loop(block, k, indices, tried, item)).or_else(|| for_loop(block, k, locals, tried)) {
             return Some(done);
         }
         let found = match &mut block[k] {
-            Stmt::If { then, otherwise, .. } => convert_first(then, locals, tried, item).or_else(|| convert_first(otherwise, locals, tried, item)),
-            Stmt::While { body, .. } | Stmt::For { body, .. } | Stmt::Count { body, .. } => convert_first(body, locals, tried, item),
+            Stmt::If { then, otherwise, .. } => convert_first(then, locals, indices, tried, item).or_else(|| convert_first(otherwise, locals, indices, tried, item)),
+            Stmt::While { body, .. } | Stmt::For { body, .. } | Stmt::Count { body, .. } => convert_first(body, locals, indices, tried, item),
             Stmt::Labelled { looped, .. } => match looped.as_mut() {
-                Stmt::While { body, .. } => convert_first(body, locals, tried, item),
+                Stmt::While { body, .. } => convert_first(body, locals, indices, tried, item),
                 _ => None,
             },
             Stmt::Match { arms, otherwise, .. } => {
-                arms.iter_mut().find_map(|(_, b)| convert_first(b, locals, tried, item)).or_else(|| otherwise.as_mut().and_then(|b| convert_first(b, locals, tried, item)))
+                arms.iter_mut().find_map(|(_, b)| convert_first(b, locals, indices, tried, item)).or_else(|| otherwise.as_mut().and_then(|b| convert_first(b, locals, indices, tried, item)))
             }
             _ => None,
         };
@@ -122,7 +135,7 @@ fn convert_first(block: &mut Vec<Stmt>, locals: &HashSet<String>, tried: &HashSe
     None
 }
 
-fn e(kind: ExprKind) -> Expr {
+pub(super) fn e(kind: ExprKind) -> Expr {
     Expr { kind, span: Span::default() }
 }
 
@@ -131,7 +144,7 @@ fn is_name(x: &Expr, name: &str) -> bool {
 }
 
 /// The name a statement sets to a value: `name = value`.
-fn assigns(s: &Stmt) -> Option<(&str, &Expr)> {
+pub(super) fn assigns(s: &Stmt) -> Option<(&str, &Expr)> {
     match s {
         Stmt::Assign { target, value, .. } => match &target.kind {
             ExprKind::Name(n) => Some((n, value)),
@@ -142,7 +155,7 @@ fn assigns(s: &Stmt) -> Option<(&str, &Expr)> {
 }
 
 /// Whether a statement is `name = name + 1`.
-fn steps(s: &Stmt, name: &str) -> bool {
+pub(super) fn steps(s: &Stmt, name: &str) -> bool {
     match assigns(s) {
         Some((n, value)) if n == name => {
             matches!(&value.kind, ExprKind::Binary(BinaryOp::Add, a, b) if is_name(a, name) && matches!(b.kind, ExprKind::Int(1)))
@@ -152,7 +165,7 @@ fn steps(s: &Stmt, name: &str) -> bool {
 }
 
 /// Whether code sets a name anywhere.
-fn sets(body: &[Stmt], name: &str) -> bool {
+pub(super) fn sets(body: &[Stmt], name: &str) -> bool {
     body.iter().any(|s| match s {
         Stmt::Assign { target, .. } | Stmt::Compound { target, .. } => is_name(target, name),
         Stmt::Let { name: n, .. } => n == name,
@@ -164,9 +177,28 @@ fn sets(body: &[Stmt], name: &str) -> bool {
     })
 }
 
+/// Whether code sets `place`, or a field of it, anywhere.
+fn writes(body: &[Stmt], place: &Expr) -> bool {
+    let at = |target: &Expr| {
+        let mut root = target;
+        while let ExprKind::Member(object, _) = &root.kind {
+            root = object;
+        }
+        same(root, place)
+    };
+    body.iter().any(|s| match s {
+        Stmt::Assign { target, .. } | Stmt::Compound { target, .. } => at(target),
+        Stmt::If { then, otherwise, .. } => writes(then, place) || writes(otherwise, place),
+        Stmt::While { body, .. } | Stmt::For { body, .. } | Stmt::Count { body, .. } => writes(body, place),
+        Stmt::Labelled { looped, .. } => writes(std::slice::from_ref(looped), place),
+        Stmt::Match { arms, otherwise, .. } => arms.iter().any(|(_, b)| writes(b, place)) || otherwise.as_ref().is_some_and(|b| writes(b, place)),
+        _ => false,
+    })
+}
+
 /// Whether code starts its own loop's next pass: a `continue` that names no loop, outside any
 /// loop of the code's own.
-fn continues(body: &[Stmt]) -> bool {
+pub(super) fn continues(body: &[Stmt]) -> bool {
     body.iter().any(|s| match s {
         Stmt::Continue { label: None, .. } => true,
         Stmt::If { then, otherwise, .. } => continues(then) || continues(otherwise),
@@ -214,8 +246,13 @@ fn for_each(block: &mut Vec<Stmt>, k: usize, locals: &HashSet<String>, tried: &H
     if !starts.iter().any(|(_, n, v)| *n == counter && matches!(v.kind, ExprKind::Int(0))) {
         return None;
     }
-    let mut inner = inner.to_vec();
     let at = Expr { kind: ExprKind::Index(Box::new(items.clone()), Box::new(e(ExprKind::Name(index.clone())))), span: Span::default() };
+    // A loop's item is a copy, so a body that sets the array's item there, as Set Array Elem
+    // does, stays the loop it was.
+    if writes(inner, &at) {
+        return None;
+    }
+    let mut inner = inner.to_vec();
     for s in &mut inner {
         replace_stmt(s, &at, &e(ExprKind::Name(item.to_string())));
     }
@@ -255,10 +292,14 @@ fn for_loop(block: &mut Vec<Stmt>, k: usize, locals: &HashSet<String>, tried: &H
     Some(Converted { counter: count, index: None })
 }
 
-fn replace_stmt(s: &mut Stmt, from: &Expr, to: &Expr) {
+pub(super) fn replace_stmt(s: &mut Stmt, from: &Expr, to: &Expr) {
     let r = |x: &mut Expr| replace_expr(x, from, to);
     match s {
-        Stmt::Let { value, .. } => r(value),
+        Stmt::Let { value, .. } => {
+            if let Some(value) = value {
+                r(value);
+            }
+        }
         Stmt::Assign { target, value, .. } | Stmt::Compound { target, value, .. } => {
             r(target);
             r(value);
@@ -297,8 +338,14 @@ fn replace_stmt(s: &mut Stmt, from: &Expr, to: &Expr) {
         }
         Stmt::Labelled { looped, .. } => replace_stmt(looped, from, to),
         Stmt::Expr(x) => r(x),
+        Stmt::Comment(_) => {}
         Stmt::Break { .. } | Stmt::Continue { .. } => {}
     }
+}
+
+/// Whether two expressions are written the same, wherever they were written.
+pub(super) fn same(a: &Expr, b: &Expr) -> bool {
+    unspanned(a) == unspanned(b)
 }
 
 /// An expression with every span cleared, so two written in different places compare equal.
@@ -318,6 +365,7 @@ fn clear(x: &mut Expr) {
         }
         ExprKind::Call(_, args, _) | ExprKind::ArrayLiteral(args) => args.iter_mut().for_each(clear),
         ExprKind::Make(_, fields) => fields.iter_mut().for_each(|(_, v)| clear(v)),
+        ExprKind::Named(_, v) => clear(v),
         ExprKind::MapLiteral(entries) => entries.iter_mut().for_each(|(k, v)| {
             clear(k);
             clear(v);
@@ -358,6 +406,7 @@ fn replace_expr(x: &mut Expr, from: &Expr, to: &Expr) {
         }
         ExprKind::Call(_, args, _) | ExprKind::ArrayLiteral(args) => args.iter_mut().for_each(r),
         ExprKind::Make(_, fields) => fields.iter_mut().for_each(|(_, v)| r(v)),
+        ExprKind::Named(_, v) => r(v),
         ExprKind::MapLiteral(entries) => entries.iter_mut().for_each(|(k, v)| {
             replace_expr(k, from, to);
             replace_expr(v, from, to);
@@ -393,7 +442,10 @@ mod tests {
         let text = format!("blueprint B : Actor at /Game/B\nvar Items: array<int>\nvar Total: int\nfn F(first: int, last: int) {{\n{body}}}\n");
         let Source::Blueprint(mut file) = parse_source(&text).unwrap() else { unreachable!() };
         let Some(Item::Fn { body, .. }) = file.items.iter_mut().find(|i| matches!(i, Item::Fn { .. })) else { unreachable!() };
-        recover(body, &locals.iter().map(|l| l.to_string()).collect());
+        let locals: HashSet<String> = locals.iter().map(|l| l.to_string()).collect();
+        // A counter named `index` is loom's own, as the lifter knows its build's by their names.
+        let indices: HashSet<String> = locals.iter().filter(|l| l.starts_with("index")).cloned().collect();
+        recover(body, &locals, &indices);
         let printed = super::super::print::source(&Source::Blueprint(file));
         let inside = printed.split_once("{\n").unwrap().1;
         inside.strip_suffix("}\n").unwrap().to_string()
@@ -419,6 +471,23 @@ mod tests {
         // A continue would skip the step in the while, and not in a for.
         let skips = FOR_EACH.replace("        Total", "        if Total > 3 {\n            continue\n        }\n        Total");
         assert_eq!(recovered(&skips, &["c", "i"]), skips);
+        // A loop's item is a copy, so one that sets the array's item, as Set Array Elem does,
+        // stays a while.
+        let sets = FOR_EACH.replace("        Total = Total + Items[i] * i\n", "        Items[i] = Items[i] - 1\n");
+        assert_eq!(recovered(&sets, &["c", "i"]), sets);
+    }
+
+    #[test]
+    fn loom_for_is_a_for_over_the_array() {
+        let body = "    index = 0\n    Total = 1\n    while index < Items.Length() {\n        Total = Total + Items[index]\n        index = index + 1\n    }\n";
+        assert_eq!(recovered(body, &["index"]), "    Total = 1\n    for arrayElement in Items {\n        Total = Total + arrayElement\n    }\n");
+        let indexed = body.replace("Items[index]\n", "Items[index] * index\n");
+        assert_eq!(recovered(&indexed, &["index"]), "    Total = 1\n    for arrayElement, index in Items {\n        Total = Total + arrayElement * index\n    }\n");
+        // A body that sets the index is not a for's, nor is a loop whose counter is not loom's.
+        let sets = body.replace("Total = Total + Items[index]", "index = index + 2");
+        assert_eq!(recovered(&sets, &["index"]), sets);
+        let theirs = body.replace("index", "i");
+        assert_eq!(recovered(&theirs, &["i"]), theirs);
     }
 
     #[test]

@@ -1,0 +1,8 @@
+{
+  "blueprint": "/Game/Loom/Examples/spawned/BP_LoomSpawned",
+  "world": true,
+  "cases": [
+    {"name": "an actor spawned with a property its class exposes on spawn", "call": "Twin", "expect": {"Seen": "2.500000"}},
+    {"name": "an actor spawned with the node's own defaults", "call": "Plain", "expect": {"Seen": "1.000000", "Made": "1"}}
+  ]
+}

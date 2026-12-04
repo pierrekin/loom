@@ -1,9 +1,10 @@
 {
-  "version": 0,
+  "version": 1,
   "ops": [
     {"op":"blueprint","path":"/Game/Loom/Examples/defaults/BP_LoomDefaults","parent":"/Script/Engine.Actor","source":"examples/defaults/BP_LoomDefaults.lm"},
     {"op":"variable","name":"Span","type":"float","default":"0"},
     {"op":"variable","name":"Count","type":"int","default":"0"},
+    {"op":"variable","name":"Scratch","type":"int","default":"3","transient":true,"description":"Never saved, so each object starts from its default."},
     {"op":"function","name":"Read"},
     {"op":"node","graph":"Read","id":"Read/entry","kind":"entry"},
     {"op":"node","graph":"Read","id":"Read/get1","kind":"get","var":"InitialLifeSpan","scope":"inherited","class":"/Script/Engine.Actor"},

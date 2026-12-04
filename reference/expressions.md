@@ -1,6 +1,6 @@
 ---
 title: Expressions
-description: Values, operators, calls and members.
+description: Values, operators, calls and member access.
 sidebar:
   order: 5
 ---
@@ -120,11 +120,12 @@ fn F(target: TextureRenderTarget2D) {
 `cast(thing, Interface)` is the object as that interface, or `none` when it doesn't implement it.
 A function of the interface called on it is sent as the editor's message call is: to an object
 that doesn't implement the interface it does nothing, and what it returns is its type's zero.
-`implements(thing, Interface)` says whether the object implements it.
+`KismetSystemLibrary.DoesImplementInterface(thing, Interface)` says whether the object implements
+it.
 
 ```loom
 fn Ease(thing: Object, t: float) -> float {
-    if !implements(thing, MovieSceneEasingFunction) {
+    if !KismetSystemLibrary.DoesImplementInterface(thing, MovieSceneEasingFunction) {
         return t
     }
     return cast(thing, MovieSceneEasingFunction).OnEvaluate(t)

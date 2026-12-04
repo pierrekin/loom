@@ -1,0 +1,14 @@
+blueprint BP_LoomSpawnee : Actor at /Game/Loom/Examples/spawnee/BP_LoomSpawnee
+
+// Given on its own pin of the node that spawns one.
+editable spawn var Speed: float = 1.0
+
+var Seen: float = 0.0
+
+// Another of this class, given its speed as it is spawned: the node's pin for Speed is there
+// only once this class is compiled with it.
+fn Again() {
+    let next = spawn(BP_LoomSpawnee, Transform(Location: Vector(X: 0.0, Y: 0.0, Z: 0.0), Rotation: Rotator(Pitch: 0.0, Yaw: 0.0, Roll: 0.0)), ESpawnActorCollisionHandlingMethod.AlwaysSpawn, none, ESpawnActorScaleMethod.MultiplyWithRoot, Speed: 4.0)
+    Seen = next.Speed
+    next.K2_DestroyActor()
+}

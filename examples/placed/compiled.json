@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "ops": [
+    {"op":"blueprint","path":"/Game/Loom/Examples/placed/WBP_LoomPlaced","parent":"/Script/UMG.UserWidget","source":"examples/placed/WBP_LoomPlaced.lm","widget":true,"canvas":"Loom_Canvas"},
+    {"op":"widget","name":"Row","class":"/Script/UMG.HorizontalBox","place":[10,20,200,40]},
+    {"op":"compile"},
+    {"op":"save"}
+  ]
+}

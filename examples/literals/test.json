@@ -6,6 +6,9 @@
     {"name": "a name made from a string, compared with written-out strings", "call": "Names", "expect": {"Key": "greeting", "Same": "true"}},
     {"name": "arrays of plain literals take their type from them", "call": "Inferred", "expect": {"Total": "5.500000"}},
     {"name": "fields set through a field and through an item", "call": "Fields", "expect": {"Total": "12.000000"}},
-    {"name": "an object constructed at runtime", "call": "Construct", "expect": {"Made": "true"}}
+    {"name": "an object constructed at runtime", "call": "Construct", "expect": {"Made": "true"}},
+    {"name": "text written out, formatted, and an enum's display name and name", "call": "Texts", "expect": {"Seen": "Hi: 3 Post Physics (TG_PostPhysics)"}},
+    {"name": "a number as text, grouped", "call": "Grouped", "expect": {"Same": "false"}},
+    {"name": "a subclass array as its base, and a field changed by reference", "call": "Passed", "expect": {"Total": "2.000000"}}
   ]
 }

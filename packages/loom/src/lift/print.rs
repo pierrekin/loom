@@ -64,11 +64,14 @@ fn enumeration(e: &Enum) -> String {
     let _ = writeln!(out, "enum {} at {} {{", name(&e.name), e.path);
     for v in &e.values {
         doc(&mut out, &v.doc, INDENT);
-        match &v.label {
-            Some(label) => {
+        match (&v.label, &v.localized) {
+            (Some(label), Some((namespace, key))) => {
+                let _ = writeln!(out, "{INDENT}{} nsloctext({}, {}, {})", name(&v.name), string(namespace), string(key), string(label));
+            }
+            (Some(label), None) => {
                 let _ = writeln!(out, "{INDENT}{} {}", name(&v.name), string(label));
             }
-            None => {
+            (None, _) => {
                 let _ = writeln!(out, "{INDENT}{}", name(&v.name));
             }
         }
@@ -105,10 +108,11 @@ fn blueprint(file: &File) -> String {
             Item::Category { .. } => "category",
             Item::Var { .. } => "var",
             Item::Default { .. } => "default",
+            Item::Setting { .. } => "setting",
             Item::Dispatcher { .. } => "dispatcher",
             Item::Component { .. } => "component",
-            Item::Widget { .. } => "widget",
-            Item::Fn { .. } | Item::Event { .. } | Item::On { .. } => "body",
+            Item::Widget { .. } | Item::Canvas { .. } => "widget",
+            Item::Fn { .. } | Item::Event { .. } | Item::On { .. } | Item::Animation { .. } => "body",
         };
         let blank = match (last, kind) {
             (None, "header") | (Some("header"), "header") => false,
@@ -120,6 +124,17 @@ fn blueprint(file: &File) -> String {
         }
         last = Some(kind);
         match item {
+            Item::Animation { name: n, fields, tracks, .. } => {
+                let _ = writeln!(out, "animation {}{} {{", name(n), fields_list(fields));
+                for t in tracks {
+                    let _ = writeln!(out, "{INDENT}track {}: {}{} {{", name(&t.widget), t.class.name, fields_list(&t.fields));
+                    for section in &t.sections {
+                        let _ = writeln!(out, "{INDENT}{INDENT}section {}{}", section.class.name, fields_list(&section.fields));
+                    }
+                    let _ = writeln!(out, "{INDENT}}}");
+                }
+                out.push_str("}\n");
+            }
             Item::Use { folder, .. } => {
                 let _ = writeln!(out, "use {folder}");
             }
@@ -129,10 +144,18 @@ fn blueprint(file: &File) -> String {
             Item::Category { name, .. } => {
                 let _ = writeln!(out, "category {}", string(name));
             }
-            Item::Var { name: n, ty, default, editable, private, doc: d, .. } => {
+            Item::Var { name: n, ty, default, editable, spawn, read_only, transient, private, doc: d, .. } => {
                 doc(&mut out, d, "");
-                let modifier = if *editable { "editable " } else if *private { "private " } else { "" };
-                let _ = write!(out, "{modifier}var {}: {}", name(n), ty.name);
+                let modifier = match (*editable, *spawn, *private) {
+                    (true, true, _) => "editable spawn ",
+                    (true, false, _) => "editable ",
+                    (false, true, _) => "spawn ",
+                    (false, false, true) => "private ",
+                    (false, false, false) => "",
+                };
+                let read_only = if *read_only { "readonly " } else { "" };
+                let transient = if *transient { "transient " } else { "" };
+                let _ = write!(out, "{modifier}{read_only}{transient}var {}: {}", name(n), ty.name);
                 if let Some(value) = default {
                     let _ = write!(out, " = {}", expr(value));
                 }
@@ -141,20 +164,28 @@ fn blueprint(file: &File) -> String {
             Item::Default { path, value, .. } => {
                 let _ = writeln!(out, "default {} = {}", path.iter().map(|p| name(p)).collect::<Vec<_>>().join("."), expr(value));
             }
+            Item::Setting { name: n, value, .. } => {
+                let _ = writeln!(out, "setting {} = {}", name(n), expr(value));
+            }
             Item::Dispatcher { name: n, params, doc: d, .. } => {
                 doc(&mut out, d, "");
                 let _ = writeln!(out, "dispatcher {}({})", name(n), param_list(params));
             }
-            Item::Component { name: n, class, fields, .. } => {
-                let _ = writeln!(out, "component {}: {}{}", name(n), class.name, fields_list(fields));
+            Item::Component { name: n, class, fields, parent, .. } => {
+                let _ = write!(out, "component {}: {}{}", name(n), class.name, fields_list(fields));
+                if let Some(p) = parent {
+                    let _ = write!(out, " in {}", name(p));
+                }
+                out.push('\n');
             }
+            Item::Canvas { .. } => out.push_str("canvas\n"),
             Item::Widget { .. } => {
                 // Widgets are written as a tree, from the ones with no parent.
                 if let Item::Widget { parent: None, .. } = item {
                     widget(&mut out, file, item, "");
                 }
             }
-            Item::Fn { name: n, params, ret, body, doc: d, access, pure, .. } => {
+            Item::Fn { name: n, params, ret, body, doc: d, access, pure, constant, .. } => {
                 doc(&mut out, d, "");
                 let access = match access {
                     Access::Public => "",
@@ -166,7 +197,8 @@ fn blueprint(file: &File) -> String {
                     Purity::Pure => "pure ",
                     Purity::PureMut => "pure mut ",
                 };
-                let _ = write!(out, "{access}{pure}fn {}({})", function_name(n), param_list(params));
+                let constant = if *constant { "const " } else { "" };
+                let _ = write!(out, "{access}{pure}{constant}fn {}({})", function_name(n), param_list(params));
                 if let Some(ret) = ret {
                     let _ = write!(out, " -> {}", ret.name);
                 }
@@ -184,12 +216,17 @@ fn blueprint(file: &File) -> String {
                 block(&mut out, body, INDENT);
                 out.push_str("}\n");
             }
-            Item::On { component, event, params, ret, body, .. } => {
+            Item::On { component, event, node, params, ret, body, .. } => {
                 let _ = write!(out, "on ");
                 if let Some(c) = component {
                     let _ = write!(out, "{}.", name(c));
                 }
                 let _ = write!(out, "{}", name(event));
+                if let Some(node) = node {
+                    // A node given no properties still has its parentheses, which tell it from a component.
+                    let properties = if node.properties.is_empty() { "()".to_string() } else { fields_list(&node.properties) };
+                    let _ = write!(out, "{properties}.{}", name(&node.output));
+                }
                 if !params.is_empty() {
                     let _ = write!(out, "({})", param_list(params));
                 }
@@ -206,13 +243,17 @@ fn blueprint(file: &File) -> String {
 }
 
 fn widget(out: &mut String, file: &File, item: &Item, indent: &str) {
-    let Item::Widget { name: n, class, fields, slot, place, .. } = item else { return };
+    let Item::Widget { name: n, class, fields, slot, binds, place, .. } = item else { return };
     let _ = write!(out, "{indent}widget {}: {}{}", name(n), class.name, fields_list(fields));
     if let Some([x, y, w, h]) = place {
         let _ = write!(out, " at {x} {y} size {w} {h}");
     }
     if !slot.is_empty() {
         let _ = write!(out, " slot{}", fields_list(slot));
+    }
+    if !binds.is_empty() {
+        let each: Vec<String> = binds.iter().map(|b| format!("{}: {}", name(&b.field), b.path.iter().map(|p| name(p)).collect::<Vec<_>>().join("."))).collect();
+        let _ = write!(out, " bind({})", each.join(", "));
     }
     let children: Vec<&Item> = file.items.iter().filter(|i| matches!(i, Item::Widget { parent: Some(p), .. } if p == n)).collect();
     if children.is_empty() {
@@ -222,7 +263,14 @@ fn widget(out: &mut String, file: &File, item: &Item, indent: &str) {
     out.push_str(" {\n");
     let inner = format!("{indent}{INDENT}");
     for child in children {
-        widget(out, file, child, &inner);
+        match child {
+            Item::Widget { named_slot: Some(slot_name), .. } => {
+                let _ = writeln!(out, "{inner}slot {} {{", name(slot_name));
+                widget(out, file, child, &format!("{inner}{INDENT}"));
+                let _ = writeln!(out, "{inner}}}");
+            }
+            _ => widget(out, file, child, &inner),
+        }
     }
     let _ = writeln!(out, "{indent}}}");
 }
@@ -231,7 +279,8 @@ fn fields_list(fields: &[(String, Expr)]) -> String {
     if fields.is_empty() {
         return String::new();
     }
-    let parts: Vec<String> = fields.iter().map(|(n, v)| format!("{}: {}", name(n), expr(v))).collect();
+    // A component's field of the object a field holds is named by its path, `Held.Field`.
+    let parts: Vec<String> = fields.iter().map(|(n, v)| format!("{}: {}", n.split('.').map(name).collect::<Vec<_>>().join("."), expr(v))).collect();
     format!("({})", parts.join(", "))
 }
 
@@ -239,7 +288,12 @@ fn param_list(params: &[ParamDecl]) -> String {
     params
         .iter()
         .map(|p| {
-            let mut s = format!("{}{}: {}{}", if p.out { "out " } else { "" }, name(&p.name), if p.by_ref { "ref " } else { "" }, p.ty.name);
+            let passed = match (p.constant, p.by_ref) {
+                (true, _) => "const ref ",
+                (false, true) => "ref ",
+                (false, false) => "",
+            };
+            let mut s = format!("{}{}: {passed}{}", if p.out { "out " } else { "" }, name(&p.name), p.ty.name);
             if let Some(d) = &p.default {
                 let _ = write!(s, " = {}", expr(d));
             }
@@ -258,10 +312,15 @@ fn block(out: &mut String, body: &[Stmt], indent: &str) {
 fn stmt(out: &mut String, s: &Stmt, indent: &str) {
     let inner = format!("{indent}{INDENT}");
     match s {
+        Stmt::Comment(text) => {
+            let _ = writeln!(out, "{indent}// {text}");
+        }
         Stmt::Let { name: n, ty, value, .. } => {
-            let _ = match ty {
-                Some(ty) => writeln!(out, "{indent}let {}: {} = {}", name(n), ty.name, expr(value)),
-                None => writeln!(out, "{indent}let {} = {}", name(n), expr(value)),
+            let _ = match (ty, value) {
+                (Some(ty), Some(value)) => writeln!(out, "{indent}let {}: {} = {}", name(n), ty.name, expr(value)),
+                (Some(ty), None) => writeln!(out, "{indent}let {}: {}", name(n), ty.name),
+                (None, Some(value)) => writeln!(out, "{indent}let {} = {}", name(n), expr(value)),
+                (None, None) => unreachable!("a let with no value has a type"),
             };
         }
         Stmt::Assign { target, value, .. } => {
@@ -373,12 +432,15 @@ fn operand(e: &Expr, min: u8) -> String {
 pub fn expr(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Int(n) => n.to_string(),
+        ExprKind::UInt(n) => n.to_string(),
         ExprKind::Float(f) => float(*f),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Str(s) => string(s),
         ExprKind::Null => "none".to_string(),
         // self and super are this object, never a name.
         ExprKind::Name(n) if SELF_WORDS.contains(&n.as_str()) => n.clone(),
+        // A type named by its path, such as a cast's class, is a name, so a path in backticks.
+        ExprKind::Name(n) if n.starts_with('/') => format!("`{n}`"),
         ExprKind::Name(n) => name(n),
         ExprKind::Path(p) => p.clone(),
         ExprKind::Unary(op, inner) => {
@@ -398,6 +460,7 @@ pub fn expr(e: &Expr) -> String {
             format!("{called}({})", args.iter().map(expr).collect::<Vec<_>>().join(", "))
         }
         ExprKind::Make(n, fields) => format!("{}{}", name(n), if fields.is_empty() { "()".to_string() } else { fields_list(fields) }),
+        ExprKind::Named(n, v) => format!("{}: {}", name(n), expr(v)),
         ExprKind::Index(a, i) => format!("{}[{}]", operand(a, 10), expr(i)),
         ExprKind::EmptyArray => "[]".to_string(),
         ExprKind::ArrayLiteral(items) => format!("[{}]", items.iter().map(expr).collect::<Vec<_>>().join(", ")),
@@ -432,7 +495,9 @@ pub fn expr(e: &Expr) -> String {
 
 /// A float as loom reads one back: always with a point, so it is never taken for a whole number.
 fn float(f: f64) -> String {
-    let s = format!("{f:?}");
+    // Display never writes an exponent, which loom does not read, and still gives back the same
+    // number.
+    let s = format!("{f}");
     if s.contains('.') || s.contains('e') || s.contains("inf") || s.contains("NaN") {
         s
     } else {

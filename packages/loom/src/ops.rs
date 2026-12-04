@@ -1,5 +1,6 @@
-//! ops.json: the flat list of editor operations the LoomEditor plugin applies. This is the
-//! compiler's output and the plugin's input, so the two must agree on every field here.
+//! ops.json: the file a build plan is written as, a flat list of editor operations the Loom
+//! plugin applies. This is the compiler's output and the plugin's input, so the two must agree on
+//! every field here.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -8,7 +9,9 @@ use std::str::FromStr;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-pub const VERSION: u32 = 0;
+/// The format of the operations, which the plugin checks before applying any. Raised whenever an
+/// operation changes in a way an older or newer plugin would read differently.
+pub const VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +34,10 @@ pub enum Op {
         /// The name of a widget Blueprint's root canvas, which the tree starts out as.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         canvas: Option<String>,
+        /// Its graphs are drawn from its cooked bytecode, which a person may then edit as graphs:
+        /// a build from its source refuses to replace them.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        drawn: bool,
     },
     /// A user-defined enum, with these values in order, made or remade whole. A document that makes
     /// one holds this op and "save", and no other.
@@ -59,11 +66,18 @@ pub enum Op {
     /// functions that returns a value gets a graph, which a "function" op overriding it then fills.
     /// It comes before every function and node.
     Implement { interface: String },
+    /// A property of the Blueprint asset itself, as the Class Settings panel sets it, with its
+    /// value as text, before the compile that copies it into the class.
+    Setting { name: String, value: String },
+    /// A widget Blueprint's root canvas, made as the first widget placed on it would make it, for
+    /// a tree whose only widget it is. With the root canvas already made, it does nothing.
+    Canvas,
     /// A widget of a widget Blueprint's tree, which becomes a variable of it, with its fields set
     /// from text as the Details panel sets them. With a parent, an earlier widget, it is that
     /// widget's next child. With a place, `[x, y, width, height]`, it goes on the tree's root
     /// canvas. With neither, it is the tree's root. `slot` sets the fields of the slot that holds
-    /// it, the same way.
+    /// it, the same way. With a parent and `named_slot`, it is the content of the parent's named
+    /// slot of that name, the parent being a user widget, and no slot holds it.
     Widget {
         name: String,
         class: String,
@@ -72,9 +86,24 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        named_slot: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         place: Option<[i64; 4]>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         slot: Vec<ComponentField>,
+    },
+    /// A widget's field bound to a function of the Blueprint, or to a variable or a path through
+    /// one, which it reads its value from as it draws, as the Details panel's Bind makes one.
+    WidgetBinding { widget: String, field: String, path: Vec<String> },
+    /// A widget Blueprint's animation, as the editor's Animations panel makes one: a widget
+    /// animation of the name, whose movie scene has `fields` set from text, and a possessable for
+    /// each widget a track animates, the track added to it with its fields, and each of its
+    /// sections added with theirs. Each widget is one an earlier "widget" op made.
+    Animation {
+        name: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fields: Vec<ComponentField>,
+        tracks: Vec<AnimationTrack>,
     },
     Variable {
         name: String,
@@ -85,6 +114,16 @@ pub enum Op {
         /// Shown in the Details panel, where each instance of the class can set its own value.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         editable: bool,
+        /// Given on its own pin by a node that makes an object of the class, as the editor's
+        /// Expose on Spawn box says.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        expose_on_spawn: bool,
+        /// No graph may set it, as the editor's Blueprint Read Only box says.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        read_only: bool,
+        /// Its value is never saved, as the editor's Transient box says.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        transient: bool,
         /// Only this Blueprint can read or set it, as the editor's Private checkbox says.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         private: bool,
@@ -101,6 +140,9 @@ pub enum Op {
         class: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         fields: Vec<ComponentField>,
+        /// The earlier component op it hangs under, as its parent node's child.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
     },
     /// An event dispatcher: a multicast delegate property, with the signature its binders take.
     Dispatcher {
@@ -134,6 +176,9 @@ pub enum Op {
         /// A pure node, with no exec pins, run each time its value is read.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pure: bool,
+        /// Callable where the Blueprint is only read, as the Details panel's Const makes it.
+        #[serde(default, rename = "const", skip_serializing_if = "std::ops::Not::not")]
+        constant: bool,
         /// "private" or "protected", as the function's access specifier.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         access: Option<String>,
@@ -175,6 +220,10 @@ pub struct Param {
     /// Passed by reference: the function works on the caller's variable.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_ref: bool,
+    /// A by-reference parameter the function may not change, as the editor's Const box beside
+    /// Pass-by-Reference makes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub constant: bool,
     /// A function's parameter's default, as text, which a call that leaves it out gives it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
@@ -206,12 +255,44 @@ pub struct StructField {
     pub description: Option<String>,
 }
 
+/// A pin of a node and the value it is given.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinValue {
+    pub pin: String,
+    pub value: String,
+}
+
 /// A field of a component's template and its value, as the Details panel would set it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentField {
     pub name: String,
+    /// Its value as text, or empty for a property whose fields come from another asset.
     pub value: String,
+    /// A property whose fields come from another asset, such as a Niagara component's
+    /// `TemplateParameterOverrides`: each field it sets, by the asset's name for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<ComponentField>,
+}
+
+/// A track of an animation, on a widget, by the track's class, with its sections.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnimationTrack {
+    pub widget: String,
+    pub class: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<ComponentField>,
+    pub sections: Vec<AnimationSection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnimationSection {
+    pub class: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<ComponentField>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -242,7 +323,6 @@ pub enum NodeKind {
     /// The parent class's own version of `function`, `<class path>:<name>`, called from the
     /// override of it.
     CallParent { function: String },
-    Branch,
     /// Reads a variable. An external or inherited one is a property of `class`.
     Get {
         var: String,
@@ -264,26 +344,25 @@ pub enum NodeKind {
     Make { r#struct: String },
     /// Whether the values of `enum` on "A" and "B" are equal, on "ReturnValue". Pure.
     EnumEqual { r#enum: String },
-    /// A value of `enum`, given on its "Enum" pin, on "ReturnValue". Pure.
-    EnumLiteral { r#enum: String },
-    /// The value of `enum` a byte on its "Byte" pin stands for, on "ReturnValue", whether the enum
-    /// names it or not. Pure.
-    ByteToEnum { r#enum: String },
     /// Sets `fields` of the struct linked to its "StructRef" pin, in place, from a pin per field.
     SetFields { r#struct: String, fields: Vec<String> },
-    /// Reads an array's item: pins "Array", "Dimension 1" and "Output".
-    ArrayGet,
-    /// Creates a widget of `class`, a widget Blueprint's class.
-    CreateWidget { class: String },
-    /// Makes an object of `class`, held by the object on its outer pin, which is named "self", on "ReturnValue".
-    Construct { class: String },
-    /// `class` or none, whichever the object on "Object" is, on its output pin "Result". Pure.
-    Cast { class: String },
-    /// `class` or a subclass, or none, whichever the class on "Class" is, on its output pin
-    /// "Result". Pure.
-    ClassCast { class: String },
-    /// The engine's or the editor's subsystem of `class`, on its output pin "ReturnValue". Pure.
-    Subsystem { class: String },
+    /// A node of `class`, made as the editor makes one: each of `properties`, a property of the
+    /// node's own, set from text, then each pin of `reshape` given its value, as picking it in the
+    /// editor does, which may retype the node. What a built-in makes, as `nodes` defines it.
+    Generic {
+        class: String,
+        /// A step of the plugin's own that finishes the node, by name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finish: Option<String>,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        properties: std::collections::BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reshape: Vec<PinValue>,
+    },
+    /// Adds a component of `class` to this actor, made from a template the Blueprint holds, which
+    /// sets `fields`, at the transform on "RelativeTransform", attached by hand when
+    /// "bManualAttachment" says so. The component is on "ReturnValue".
+    AddComponent { class: String, fields: Vec<ComponentField> },
     /// An event bound to a dispatcher of one of this Blueprint's components, with an output pin
     /// per parameter.
     BoundEvent { component: String, dispatcher: String },
@@ -314,9 +393,6 @@ pub enum NodeKind {
     },
     /// Calls everything bound to this Blueprint's dispatcher, with a pin per parameter.
     Broadcast { dispatcher: String },
-    /// This object, on its output pin "self".
-    #[serde(rename = "self")]
-    SelfRef,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -484,7 +560,7 @@ impl Document {
     /// points at something declared before it. Pin names are the plugin's to check.
     pub fn check(&self) -> Result<()> {
         if self.version != VERSION {
-            bail!("version is {}, expected {VERSION}", self.version);
+            bail!("these operations are version {}, and this loom reads version {VERSION}", self.version);
         }
         let mut graphs: HashMap<&str, HashSet<&str>> = HashMap::new();
         let mut members = HashSet::new();
@@ -532,7 +608,23 @@ impl Document {
                 _ => {}
             }
             match op {
-                Op::Widget { name, parent, place, .. } => {
+                Op::Canvas => {
+                    if !matches!(self.ops[0], Op::Blueprint { canvas: Some(_), .. }) {
+                        bail!("{}: canvas is in a Blueprint that is not a widget Blueprint", at());
+                    }
+                }
+                Op::Animation { name, tracks, .. } => {
+                    if !matches!(self.ops[0], Op::Blueprint { widget: true, .. }) {
+                        bail!("{}: animation {name} is in a Blueprint that is not a widget Blueprint", at());
+                    }
+                    if let Some(t) = tracks.iter().find(|t| !widgets.contains(t.widget.as_str())) {
+                        bail!("{}: animation {name} animates {}, which is no widget before it", at(), t.widget);
+                    }
+                    if !members.insert(name.as_str()) {
+                        bail!("{}: {name} is declared twice", at());
+                    }
+                }
+                Op::Widget { name, parent, place, named_slot, slot, .. } => {
                     let widget = matches!(self.ops[0], Op::Blueprint { widget: true, .. });
                     if !widget {
                         bail!("{}: widget {name} is in a Blueprint that is not a widget Blueprint", at());
@@ -545,9 +637,25 @@ impl Document {
                             bail!("{}: widget {name}'s parent {parent} is not a widget before it", at());
                         }
                     }
+                    if let Some(slot_name) = named_slot {
+                        if parent.is_none() {
+                            bail!("{}: widget {name} is in a named slot {slot_name} with no parent to have it", at());
+                        }
+                        if !slot.is_empty() {
+                            bail!("{}: widget {name} is in a named slot, which no slot object holds, and sets slot fields", at());
+                        }
+                    }
                     widgets.insert(name.as_str());
                     if !members.insert(name.as_str()) {
                         bail!("{}: {name} is declared twice", at());
+                    }
+                }
+                Op::WidgetBinding { widget, field, path } => {
+                    if !widgets.contains(widget.as_str()) {
+                        bail!("{}: a binding of {field} is on {widget}, which is no widget before it", at());
+                    }
+                    if path.is_empty() {
+                        bail!("{}: {widget}'s binding of {field} binds it to nothing", at());
                     }
                 }
                 Op::Blueprint { .. } => bail!("{}: one ops.json builds one Blueprint", at()),
@@ -651,6 +759,11 @@ impl Document {
                         bail!("{}: no node {}", at(), pin.node);
                     }
                 }
+                Op::Setting { name, .. } => {
+                    if compiled {
+                        bail!("{}: setting {name} comes after compile, which copies it into the class", at());
+                    }
+                }
                 Op::Compile => compiled = true,
                 Op::ClassDefault { name, value, from } => {
                     if !compiled {
@@ -693,7 +806,7 @@ mod tests {
 
     #[test]
     fn rejects_a_link_to_an_undeclared_node() {
-        let text = r#"{"version": 0, "ops": [
+        let text = r#"{"version": 1, "ops": [
             {"op": "blueprint", "path": "/Game/X", "parent": "/Script/Engine.Actor"},
             {"op": "link", "from": "a.then", "to": "b.execute"}
         ]}"#;
@@ -702,11 +815,11 @@ mod tests {
 
     #[test]
     fn a_widget_blueprint_names_its_canvas() {
-        let text = r#"{"version": 0, "ops": [
+        let text = r#"{"version": 1, "ops": [
             {"op": "blueprint", "path": "/Game/X", "parent": "/Script/UMG.UserWidget", "widget": true}
         ]}"#;
         assert!(Document::parse(text).unwrap_err().to_string().contains("names its canvas"));
-        let text = r#"{"version": 0, "ops": [
+        let text = r#"{"version": 1, "ops": [
             {"op": "blueprint", "path": "/Game/X", "parent": "/Script/Engine.Actor", "canvas": "Loom_Canvas"}
         ]}"#;
         assert!(Document::parse(text).unwrap_err().to_string().contains("only a widget Blueprint"));

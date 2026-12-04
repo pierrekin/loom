@@ -1,0 +1,7 @@
+{
+  "blueprint": "/Game/Loom/Examples/asker/BP_LoomAsker",
+  "world": true,
+  "cases": [
+    {"name": "a custom event of another Blueprint called by one it calls back, the two using each other", "call": "Ask", "expect": {"Got": "7"}}
+  ]
+}

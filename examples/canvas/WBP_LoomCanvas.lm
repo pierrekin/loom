@@ -1,0 +1,4 @@
+blueprint WBP_LoomCanvas : UserWidget at /Game/Loom/Examples/canvas/WBP_LoomCanvas
+
+// The root canvas, with no widget placed on it.
+canvas

@@ -1,0 +1,19 @@
+blueprint BP_LoomSpawned : Actor at /Game/Loom/Examples/spawned/BP_LoomSpawned
+
+var Seen: float = 0.0
+var Made: int = 0
+
+// A thing spawned at the world's origin, given a speed as it is spawned.
+fn Twin() {
+    let twin = spawn(BP_LoomSpawnee, Transform(Location: Vector(X: 0.0, Y: 0.0, Z: 0.0), Rotation: Rotator(Pitch: 0.0, Yaw: 0.0, Roll: 0.0)), ESpawnActorCollisionHandlingMethod.AlwaysSpawn, none, ESpawnActorScaleMethod.MultiplyWithRoot, Speed: 2.5)
+    Seen = twin.Speed
+    twin.K2_DestroyActor()
+}
+
+// A thing spawned with the node's own defaults, which keeps its class's speed.
+fn Plain() {
+    let plain = spawn(BP_LoomSpawnee, Transform(Location: Vector(X: 0.0, Y: 0.0, Z: 0.0), Rotation: Rotator(Pitch: 0.0, Yaw: 0.0, Roll: 0.0)))
+    Seen = plain.Speed
+    Made = 1
+    plain.K2_DestroyActor()
+}

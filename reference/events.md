@@ -1,6 +1,6 @@
 ---
 title: Events
-description: Handling events, and binding to dispatchers.
+description: Event handlers and binding to dispatchers.
 sidebar:
   order: 6
 ---
@@ -26,6 +26,41 @@ A handler that leaves out an event's values is refused, and the error says what 
 
 ```loom error="DeltaSeconds"
 on ReceiveTick {
+}
+```
+
+## Values passed by reference
+
+An event can pass a value by reference, such as the drawing a widget's `OnPaint` passes, which
+the calls that draw add to. The handler marks that parameter `ref`, as a function's own is
+marked, and passes it on to them. Unreal overrides such an event as a function, so its handler
+can't wait.
+
+```loom
+blueprint WBP_Underline : UserWidget at /Game/UI/WBP_Underline
+
+widget Label: TextBlock(Text: "Hello")
+var Ink: LinearColor = "#ffcc00"
+
+on OnPaint(context: ref PaintContext) {
+    let size = SlateBlueprintLibrary.GetLocalSize(GetCachedGeometry())
+    WidgetBlueprintLibrary.DrawLine(context, Vector2D(X: 0, Y: size.Y), Vector2D(X: size.X, Y: size.Y), Ink, true, 2.0)
+}
+```
+
+A handler that leaves out the `ref` is refused, and so is one that marks a value `ref`:
+
+```loom error="passes Context by reference"
+blueprint WBP_Underline : UserWidget at /Game/UI/WBP_Underline
+
+widget Label: TextBlock(Text: "Hello")
+
+on OnPaint(context: PaintContext) {
+}
+```
+
+```loom error="passes DeltaSeconds as a value"
+on ReceiveTick(dt: ref float) {
 }
 ```
 
@@ -80,7 +115,8 @@ on ReceiveBeginPlay {
 }
 ```
 
-An event's parameters are values, and it has no `-> Type`:
+An event's parameters are values, or `const ref` as an event made from a dispatcher's signature takes
+what the dispatcher passes that way, and it has no `-> Type`:
 
 ```loom error="an event gives nothing back"
 event Total(a: int) -> int {
@@ -169,6 +205,38 @@ var Done: bool = false
 
 on Sound.OnAudioFinished {
     Done = true
+}
+```
+
+## An event node
+
+`on Node(property: value, ...).Output` handles an exec output of a node that is an event of its
+own, rather than an event a class declares, as Input Key is. The node's properties are given by
+name, as its Details panel sets them, and those left out keep the node's own defaults. The values
+the output passes are named after it, as an event's are, or not at all.
+
+```loom
+var Copied: int = 0
+
+on InputKey(InputKey: "V", bControl: true).Pressed(key: Key) {
+    Copied += 1
+}
+
+on InputKey(InputKey: "V", bControl: true).Released {
+    Copied = 0
+}
+```
+
+Input Key runs while an actor takes input, on `Pressed` or `Released`, each passing the `Key`. Its
+properties are `InputKey`, the key, written as its name, and the modifiers held with it,
+`bControl`, `bAlt`, `bShift` and `bCommand`. `bConsumeInput`, `true` unless given, keeps the key
+from actors that take input after this one, `bExecuteWhenPaused` runs it while the game is
+paused, and `bOverrideParentBinding`, `true` unless given, replaces a parent class's binding of the
+same key. Unreal compiles each handled output into an event of the Blueprint's, which the class's
+input binding names.
+
+```loom error="runs on Pressed or Released"
+on InputKey(InputKey: "V").Held {
 }
 ```
 

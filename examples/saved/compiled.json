@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "ops": [
+    {"op":"blueprint","path":"/Game/Loom/Examples/saved/BP_LoomSaved","parent":"/Script/Engine.Actor","source":"examples/saved/BP_LoomSaved.lm"},
+    {"op":"variable","name":"Group","type":"int","default":"0"},
+    {"op":"function","name":"Read"},
+    {"op":"node","graph":"Read","id":"Read/entry","kind":"entry"},
+    {"op":"node","graph":"Read","id":"Read/pure1","kind":"call","function":"/Script/Engine.Actor:GetRayTracingGroupId"},
+    {"op":"node","graph":"Read","id":"Read/set2","kind":"set","var":"Group","scope":"self"},
+    {"op":"link","from":"Read/entry.then","to":"Read/set2.execute"},
+    {"op":"link","from":"Read/pure1.ReturnValue","to":"Read/set2.Group"},
+    {"op":"compile"},
+    {"op":"class_default","name":"RayTracingGroupId","value":"7"},
+    {"op":"save"}
+  ]
+}

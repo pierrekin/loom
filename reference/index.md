@@ -1,6 +1,6 @@
 ---
 title: Language basics
-description: What a Loom source file is, and how Loom turns it into an asset.
+description: What a source file is, and how Loom turns it into an asset.
 sidebar:
   order: 1
 ---

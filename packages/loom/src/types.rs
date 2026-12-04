@@ -12,8 +12,45 @@ use crate::ops;
 
 /// The class every interface derives from.
 pub const INTERFACE: &str = "/Script/CoreUObject.Interface";
+/// The base of Niagara's data interfaces, objects a component owns for a system's parameter.
+pub const DATA_INTERFACE: &str = "/Script/Niagara.NiagaraDataInterface";
 /// The hidden parameter through which a latent function learns where to resume.
 const LATENT_ACTION_INFO: &str = "struct:/Script/Engine.LatentActionInfo";
+
+/// A C++ integer of a width Blueprint has no type for. Only a literal sets one, so the literal is
+/// where its range is checked: the editor's own number box would refuse a value outside it, and
+/// nothing after loom does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Width {
+    Int8,
+    Int16,
+    UInt16,
+    UInt32,
+    UInt64,
+}
+
+impl Width {
+    pub fn name(self) -> &'static str {
+        match self {
+            Width::Int8 => "int8",
+            Width::Int16 => "int16",
+            Width::UInt16 => "uint16",
+            Width::UInt32 => "uint32",
+            Width::UInt64 => "uint64",
+        }
+    }
+
+    /// The least and the greatest value it holds.
+    pub fn range(self) -> (i128, i128) {
+        match self {
+            Width::Int8 => (i8::MIN.into(), i8::MAX.into()),
+            Width::Int16 => (i16::MIN.into(), i16::MAX.into()),
+            Width::UInt16 => (0, u16::MAX.into()),
+            Width::UInt32 => (0, u32::MAX.into()),
+            Width::UInt64 => (0, u64::MAX.into()),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ty {
@@ -21,6 +58,8 @@ pub enum Ty {
     Byte,
     Int,
     Int64,
+    /// An integer of a width only C++ declares, which only a literal sets.
+    Sized(Width),
     Float,
     Str,
     Name,
@@ -50,6 +89,11 @@ pub enum Ty {
     Null,
     /// The outputs of a call that has more than one, read by name like members.
     Record(Vec<(String, Ty)>),
+    /// A struct whose fields come from another asset: the one its object holds in the property
+    /// named here, as a Niagara component's user parameters come from the system in its `Asset`.
+    /// The types hold the asset's fields as a struct at the asset's path. Only a literal sets one,
+    /// and only the fields it names.
+    AssetFields(String),
 }
 
 impl Ty {
@@ -61,6 +105,11 @@ impl Ty {
             "byte" => Ty::Byte,
             "int" => Ty::Int,
             "int64" => Ty::Int64,
+            "int8" => Ty::Sized(Width::Int8),
+            "int16" => Ty::Sized(Width::Int16),
+            "uint16" => Ty::Sized(Width::UInt16),
+            "uint32" => Ty::Sized(Width::UInt32),
+            "uint64" => Ty::Sized(Width::UInt64),
             "float" | "float32" => Ty::Float,
             "string" => Ty::Str,
             "name" => Ty::Name,
@@ -87,6 +136,7 @@ impl Ty {
                     "softclass" => Ty::SoftClass(path),
                     "interface" => Ty::Interface(path),
                     "delegate" => Ty::Delegate(path),
+                    "fields" => Ty::AssetFields(path),
                     _ => return None,
                 }
             }
@@ -137,6 +187,7 @@ impl fmt::Display for Ty {
             Ty::Byte => f.write_str("byte"),
             Ty::Int => f.write_str("int"),
             Ty::Int64 => f.write_str("int64"),
+            Ty::Sized(width) => f.write_str(width.name()),
             Ty::Float => f.write_str("float"),
             Ty::Str => f.write_str("string"),
             Ty::Name => f.write_str("name"),
@@ -157,6 +208,7 @@ impl fmt::Display for Ty {
                 let names: Vec<&str> = fields.iter().map(|(n, _)| n.as_str()).collect();
                 write!(f, "the outputs ({})", names.join(", "))
             }
+            Ty::AssetFields(holder) => write!(f, "the fields of the asset in {holder}"),
         }
     }
 }
@@ -169,6 +221,7 @@ impl Ty {
             Ty::Byte => "byte".into(),
             Ty::Int => "int".into(),
             Ty::Int64 => "int64".into(),
+            Ty::Sized(width) => width.name().into(),
             Ty::Float => "float".into(),
             Ty::Str => "string".into(),
             Ty::Name => "name".into(),
@@ -184,6 +237,7 @@ impl Ty {
             Ty::SoftClass(p) => format!("softclass:{p}"),
             Ty::Interface(p) => format!("interface:{p}"),
             Ty::Delegate(p) => format!("delegate:{p}"),
+            Ty::AssetFields(holder) => format!("fields:{holder}"),
             Ty::Null | Ty::Record(_) => unreachable!("not the type of a member"),
         }
     }
@@ -191,6 +245,12 @@ impl Ty {
 
 /// The name a delegate's signature goes by, as source names it: TimerDynamicDelegate for
 /// /Script/Engine.TimerDynamicDelegate__DelegateSignature, which C++ calls FTimerDynamicDelegate.
+/// The placeholder the engine declares a struct parameter of any type as.
+const GENERIC_STRUCT: &str = "/Script/Engine.GenericStruct";
+
+/// The engine's library of system functions, which holds the sets of a property by its name.
+const SYSTEM_LIBRARY: &str = "/Script/Engine.KismetSystemLibrary";
+
 pub fn delegate_name(path: &str) -> &str {
     let name = path.rsplit(['.', ':']).next().unwrap_or(path);
     name.strip_suffix("__DelegateSignature").unwrap_or(name)
@@ -268,6 +328,10 @@ struct Dump {
     /// The project's Loom settings. A dump without them, from an older plugin, has the defaults.
     #[serde(default)]
     settings: Settings,
+    /// Each class property exposed on spawn says so, so one that does not is not. A dump from an
+    /// older plugin does not say either way.
+    #[serde(default)]
+    marks_expose_on_spawn: bool,
 }
 
 /// Where a source looks for a type it names by its short name: its own folder, and the folders it
@@ -302,6 +366,10 @@ struct Settings {
 struct StructDump {
     #[serde(default)]
     fields: Fields,
+    /// The fields of an asset, such as a Niagara system's user parameters, at the asset's path,
+    /// which only a property whose fields come from it holds.
+    #[serde(default)]
+    asset: bool,
     native_make: Option<String>,
     native_break: Option<String>,
 }
@@ -367,7 +435,8 @@ struct PropertyDump {
     ty: String,
     #[serde(default)]
     read_only: bool,
-    /// Set only in the Details panel, so a literal may give it a value but code cannot reach it.
+    /// Saved with the asset but hidden from Blueprints, so a literal may give it a value but code
+    /// cannot reach it.
     #[serde(default)]
     edit_only: bool,
     /// A dispatcher's or a delegate's parameters, which a function bound to it is passed.
@@ -376,6 +445,13 @@ struct PropertyDump {
     /// Only its own class can read or set it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     private: bool,
+    /// A fixed-size array's length, which its type spells as an array.
+    #[serde(default)]
+    dim: Option<usize>,
+    /// Whether a node that makes an object of the class gives it a pin of its own, as Expose on
+    /// Spawn does. None where what declares it does not say.
+    #[serde(default)]
+    expose_on_spawn: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -481,6 +557,8 @@ pub struct CompiledSignature {
     pub pure: bool,
     pub is_static: bool,
     pub latent: bool,
+    /// An event a Blueprint implements but cannot call, but as the parent's version.
+    pub not_callable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -499,10 +577,25 @@ pub struct CompiledParam {
 pub struct Property {
     pub ty: Ty,
     pub read_only: bool,
-    /// Set only in the Details panel: a literal may give it a value, code cannot reach it.
+    /// Saved but hidden from Blueprints: a literal may give it a value, code cannot reach it.
     pub edit_only: bool,
     /// Only its own class can read or set it.
     pub private: bool,
+    /// Whether a node that makes an object of the class has a pin for it, where that is known.
+    pub exposed: Option<bool>,
+    /// A fixed-size array's number of items, as a C++ `FMovieSceneFloatChannel Scale[2]` has.
+    pub dim: Option<usize>,
+}
+
+/// A member a source declares on its Blueprint's class: a variable, a widget or a component.
+pub struct DeclaredVar {
+    pub name: String,
+    pub ty: Ty,
+    pub private: bool,
+    /// Given at spawn, on its own pin of a node that makes an object of the class.
+    pub spawn: bool,
+    /// Set by no graph.
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -521,8 +614,11 @@ pub struct Param {
 #[derive(Debug, Clone)]
 pub struct Declared {
     pub name: String,
-    /// Each parameter's name, type, and whether it is passed by reference.
+    /// Each parameter's name, type, and whether it is passed by reference so the function may
+    /// change it.
     pub params: Vec<(String, Ty, bool)>,
+    /// The parameters passed by const reference, which a call passes as it passes an input.
+    pub const_refs: Vec<String>,
     /// Each parameter's default, as text, which makes it one a call may leave out.
     pub defaults: Vec<Option<String>>,
     pub ret: Option<Ty>,
@@ -570,8 +666,12 @@ pub struct Event {
     pub ret: Option<Ty>,
     /// What a handler gives back besides, by name, as an interface's function's outputs.
     pub outputs: Vec<(String, Ty)>,
-    /// Handled by overriding it as a function, as an event that returns a value or is const is,
-    /// rather than by an event node.
+    /// The parameters it passes by reference, such as a widget's `OnPaint` its `Context`.
+    pub refs: Vec<String>,
+    /// Its handler only reads the object, as a widget's `OnPaint` does.
+    pub constant: bool,
+    /// Handled by overriding it as a function, as an event that returns a value, is const or
+    /// passes something by reference is, rather than by an event node.
     pub function: bool,
 }
 
@@ -594,7 +694,12 @@ pub struct TypeDb {
 
 impl TypeDb {
     pub fn parse(text: &str) -> Result<TypeDb> {
-        let dump: Dump = serde_json::from_str(text)?;
+        let mut dump: Dump = serde_json::from_str(text)?;
+        if dump.marks_expose_on_spawn {
+            for property in dump.classes.values_mut().flat_map(|c| c.properties.values_mut()) {
+                property.expose_on_spawn.get_or_insert(false);
+            }
+        }
         let mut short: HashMap<String, Vec<String>> = HashMap::new();
         for path in dump.classes.keys() {
             if let Some((package, name)) = path.rsplit_once('.') {
@@ -684,28 +789,28 @@ impl TypeDb {
         &mut self,
         path: &str,
         super_class: &str,
-        properties: &[(String, Ty, bool)],
+        properties: &[DeclaredVar],
         functions: &[Declared],
-        dispatchers: &[(String, Vec<(String, Ty)>)],
+        dispatchers: &[(String, Vec<(String, Ty, bool)>)],
         interfaces: &[String],
     ) {
         // A class whose parent runs only in the editor runs only in the editor too.
         let editor_only = self.is_editor_only(super_class);
         let interfaces = interfaces.to_vec();
         let mut class = ClassDump { super_class: Some(super_class.to_string()), editor_only, interfaces, ..Default::default() };
-        for (name, ty, private) in properties {
-            let dump = PropertyDump { ty: ty.to_dump(), read_only: false, edit_only: false, signature: None, private: *private };
-            class.properties.insert(name.clone(), dump);
+        for var in properties {
+            let dump = PropertyDump { ty: var.ty.to_dump(), read_only: var.read_only, edit_only: false, signature: None, private: var.private, dim: None, expose_on_spawn: Some(var.spawn) };
+            class.properties.insert(var.name.clone(), dump);
         }
         for (name, params) in dispatchers {
             let signature = params
                 .iter()
-                .map(|(n, t)| {
+                .map(|(n, t, const_ref)| {
                     let dir = if Passing::of_blueprint(t, false) == Passing::Ref { "ref" } else { "in" };
-                    SignatureParam { name: n.clone(), ty: t.to_dump(), dir: dir.into(), const_ref: false }
+                    SignatureParam { name: n.clone(), ty: t.to_dump(), dir: dir.into(), const_ref: *const_ref }
                 })
                 .collect();
-            let dump = PropertyDump { ty: "multicast_delegate".into(), read_only: false, edit_only: false, signature: Some(signature), private: false };
+            let dump = PropertyDump { ty: "multicast_delegate".into(), read_only: false, edit_only: false, signature: Some(signature), private: false, dim: None, expose_on_spawn: None };
             class.properties.insert(name.clone(), dump);
         }
         for function in functions {
@@ -719,7 +824,8 @@ impl TypeDb {
             dump.flags.extend(function.access.map(String::from));
             for ((param, ty, by_ref), default) in function.params.iter().zip(&function.defaults) {
                 let dir = if *by_ref { "ref" } else { "in" };
-                dump.params.push(ParamDump { name: param.clone(), ty: ty.to_dump(), dir: dir.into(), default: default.clone(), wired: false, const_ref: false, signature: None, generic: None });
+                let const_ref = function.const_refs.contains(param);
+                dump.params.push(ParamDump { name: param.clone(), ty: ty.to_dump(), dir: dir.into(), default: default.clone(), wired: false, const_ref, signature: None, generic: None });
             }
             for (name, ty) in &function.outputs {
                 dump.params.push(ParamDump { name: name.clone(), ty: ty.to_dump(), dir: "out".into(), default: None, wired: false, const_ref: false, signature: None, generic: None });
@@ -758,11 +864,11 @@ impl TypeDb {
         let fields = Fields {
             by_name: fields
                 .iter()
-                .map(|(name, ty)| (name.clone(), PropertyDump { ty: ty.to_dump(), read_only: false, edit_only: false, signature: None, private: false }))
+                .map(|(name, ty)| (name.clone(), PropertyDump { ty: ty.to_dump(), read_only: false, edit_only: false, signature: None, private: false, dim: None, expose_on_spawn: None }))
                 .collect(),
             order: fields.iter().map(|(name, _)| name.clone()).collect(),
         };
-        self.dump.structs.insert(path.to_string(), StructDump { fields, native_make: None, native_break: None });
+        self.dump.structs.insert(path.to_string(), StructDump { fields, asset: false, native_make: None, native_break: None });
         if let Some((_, name)) = path.rsplit_once('.') {
             let paths = self.short_structs.entry(name.to_string()).or_default();
             if !paths.iter().any(|p| p == path) {
@@ -811,6 +917,19 @@ impl TypeDb {
         split_function(self.dump.structs.get(structure)?.native_make.as_deref()?)
     }
 
+    /// The struct a native function makes, when it is that struct's make function, as
+    /// `KismetMathLibrary.MakeVector` makes a Vector.
+    pub fn made_by(&self, class: &str, function: &str) -> Option<&str> {
+        let name = format!("{class}.{function}");
+        let made: Vec<&str> = self.dump.structs.iter().filter(|(_, s)| s.native_make.as_deref() == Some(name.as_str())).map(|(path, _)| path.as_str()).collect();
+        match made.as_slice() {
+            [one] => Some(one),
+            // A function several structs name, as MakeVector both Vector and Vector3f do, makes the
+            // one it is named for.
+            several => several.iter().copied().find(|p| function.strip_prefix("Make") == p.rsplit('.').next()),
+        }
+    }
+
     pub fn native_break(&self, structure: &str) -> Option<(String, String)> {
         split_function(self.dump.structs.get(structure)?.native_break.as_deref()?)
     }
@@ -818,7 +937,7 @@ impl TypeDb {
     /// A field of a struct that code can read or write.
     pub fn field(&self, structure: &str, name: &str) -> Option<Ty> {
         let field = self.dump.structs.get(structure)?.fields.by_name.get(name)?;
-        if field.edit_only {
+        if field.edit_only || field.dim.is_some() {
             return None;
         }
         Ty::from_dump(&field.ty)
@@ -835,7 +954,30 @@ impl TypeDb {
         Some(&self.dump.structs.get(structure)?.fields.order)
     }
 
-    /// A field a literal can set, including one only the Details panel shows.
+    /// A fixed-size array field's length. A literal sets each of its items by index.
+    pub fn field_dim(&self, structure: &str, name: &str) -> Option<usize> {
+        self.dump.structs.get(structure)?.fields.by_name.get(name)?.dim
+    }
+
+    /// A field a literal can set: any that is saved, including one hidden from Blueprints.
+    /// The property that holds the asset a class's property takes its fields from, when it takes
+    /// them from one, as a Niagara component's user parameters come from the system in its
+    /// `Asset`. Types saved by a plugin that did not yet write `fields:` spell those as the map
+    /// the engine declares, so they are known by name too: a source checks and lifts the same
+    /// whichever plugin saved its types.
+    pub fn asset_fields_holder(&self, class: &str, field: &str) -> Option<String> {
+        match self.editable_property(class, field)?.ty {
+            Ty::AssetFields(holder) => Some(holder),
+            _ if field == "TemplateParameterOverrides" && self.is_subclass(class, "/Script/Niagara.NiagaraComponent") => Some("Asset".to_string()),
+            _ => None,
+        }
+    }
+
+    /// Whether a struct is an asset's fields, such as a Niagara system's user parameters.
+    pub fn is_asset_fields(&self, structure: &str) -> bool {
+        self.dump.structs.get(structure).is_some_and(|s| s.asset)
+    }
+
     pub fn editable_field(&self, structure: &str, name: &str) -> Option<Ty> {
         Ty::from_dump(&self.dump.structs.get(structure)?.fields.by_name.get(name)?.ty)
     }
@@ -992,8 +1134,19 @@ impl TypeDb {
             | (Ty::SoftObject(a), Ty::SoftObject(b))
             | (Ty::SoftClass(a), Ty::SoftClass(b)) => self.is_subclass(a, b),
             (Ty::Interface(a), Ty::Interface(b)) => self.is_subclass(a, b),
-            (Ty::Array(a), Ty::Array(b)) | (Ty::Set(a), Ty::Set(b)) => a == b,
+            // An array of objects goes where one of their base is expected, as Blueprints allow.
+            (Ty::Array(a), Ty::Array(b)) | (Ty::Set(a), Ty::Set(b)) => a == b || (matches!(**a, Ty::Object(_) | Ty::Class(_) | Ty::SoftObject(_) | Ty::SoftClass(_) | Ty::Interface(_)) && self.assignable(a, b)),
             (Ty::Map(ak, av), Ty::Map(bk, bv)) => ak == bk && av == bv,
+            // An enum's value goes where a byte is expected, wired straight to its pin, as the
+            // editor allows.
+            (Ty::Enum(_), Ty::Byte) => true,
+            // A struct parameter the engine declares as GenericStruct, a placeholder, takes a
+            // struct of any type, which its node takes from what is wired to it, as
+            // SetStructurePropertyByName's Value does.
+            (Ty::Struct(_), Ty::Struct(b)) if b == GENERIC_STRUCT => true,
+            // A struct the engine makes with another's make function, such as Slate's stand-in
+            // for a Vector2D, converts to and from that other, as Blueprints convert it.
+            (Ty::Struct(a), Ty::Struct(b)) if a != b => self.native_make(a).is_some() && self.native_make(a) == self.native_make(b),
             (
                 Ty::Null,
                 Ty::Object(_) | Ty::Class(_) | Ty::Array(_) | Ty::Set(_) | Ty::Map(..) | Ty::SoftObject(_) | Ty::SoftClass(_) | Ty::Interface(_),
@@ -1003,7 +1156,7 @@ impl TypeDb {
     }
 
     /// A property code can read or write.
-    /// A property code can reach from another class: not one set only in the Details panel, nor
+    /// A property code can reach from another class: not one hidden from Blueprints, nor
     /// a private one, which only its own class reaches.
     pub fn property(&self, class: &str, name: &str) -> Option<Property> {
         self.editable_property(class, name).filter(|p| !p.edit_only && !p.private)
@@ -1013,8 +1166,18 @@ impl TypeDb {
     pub fn editable_property(&self, class: &str, name: &str) -> Option<Property> {
         self.lineage(class).find_map(|(_, c)| {
             let p = c.properties.get(name)?;
-            Some(Property { ty: Ty::from_dump(&p.ty)?, read_only: p.read_only, edit_only: p.edit_only, private: p.private })
+            Some(Property { ty: Ty::from_dump(&p.ty)?, read_only: p.read_only, edit_only: p.edit_only, private: p.private, exposed: p.expose_on_spawn, dim: p.dim })
         })
+    }
+
+    /// A property's name as the class spells it. A name is an FName, which the engine compares
+    /// without case, so a cook may spell it as the game first did, `temperature`, where the
+    /// editor's types have `Temperature`.
+    pub fn property_spelling(&self, class: &str, name: &str) -> Option<String> {
+        if self.lineage(class).any(|(_, c)| c.properties.contains_key(name)) {
+            return Some(name.to_string());
+        }
+        self.lineage(class).find_map(|(_, c)| c.properties.keys().find(|k| k.eq_ignore_ascii_case(name)).cloned())
     }
 
     /// The class that declares a property a class has, which is what a get or set node names.
@@ -1090,12 +1253,21 @@ impl TypeDb {
             return Ok(None);
         };
         let flag = |f: &str| dump.flags.iter().any(|x| x == f);
+        // The compiler builds a call of an internal function a node names, and only the editor's
+        // palette keeps to that flag. A Blueprint may still hold such a call, so loom takes the
+        // ones Blueprints hold: KismetSystemLibrary's Set<Type>PropertyByName, which set a
+        // property the class may not let code set. A function that is not Blueprint callable the
+        // compiler refuses, unless it is the parent's version, which super calls.
+        let held = |f: &str| match f {
+            "internal" => owner == SYSTEM_LIBRARY && name.starts_with("Set") && name.ends_with("PropertyByName"),
+            _ => false,
+        };
         for (f, why) in [
             ("not_callable", "is an event, not something to call"),
             ("internal", "is internal to the engine"),
             ("editor_only", "runs only in the editor, not in the game"),
         ] {
-            if flag(f) && !allowed.contains(&f) {
+            if flag(f) && !allowed.contains(&f) && !held(f) {
                 bail!("{name} {why}");
             }
         }
@@ -1180,6 +1352,7 @@ impl TypeDb {
             pure: flag("pure"),
             is_static: flag("static"),
             latent,
+            not_callable: flag("not_callable"),
         })
     }
 
@@ -1192,17 +1365,25 @@ impl TypeDb {
         if !dump.flags.iter().any(|f| f == "event") {
             bail!("{name} is not an event");
         }
-        let mut event = Event { owner: owner.to_string(), params: Vec::new(), ret: None, outputs: Vec::new(), function: false };
+        let mut event = Event { owner: owner.to_string(), params: Vec::new(), ret: None, outputs: Vec::new(), refs: Vec::new(), constant: dump.flags.iter().any(|f| f == "const"), function: false };
         for p in &dump.params {
             match (Ty::from_dump(&p.ty), p.dir.as_str()) {
                 (Some(ty), "in") => event.params.push((p.name.clone(), ty)),
+                (Some(ty), "ref") => {
+                    event.params.push((p.name.clone(), ty));
+                    event.refs.push(p.name.clone());
+                }
                 (Some(ty), "return") => event.ret = Some(ty),
                 (Some(ty), "out") => event.outputs.push((p.name.clone(), ty)),
                 _ => bail!("{name} has a parameter {} that loom cannot use yet", p.name),
             }
         }
-        // As the editor tells them apart: an event with an output, or that is const, is a function.
-        event.function = event.ret.is_some() || !event.outputs.is_empty() || dump.flags.iter().any(|f| f == "const");
+        // As the editor tells them apart: an event with an output, that is const or that passes
+        // something by reference, is a function. So is one internal to the engine, which the
+        // editor never places as an event, such as the construction script, whose graph every
+        // actor Blueprint has.
+        let flag = |f: &str| dump.flags.iter().any(|x| x == f);
+        event.function = event.ret.is_some() || !event.outputs.is_empty() || !event.refs.is_empty() || flag("const") || flag("internal");
         Ok(event)
     }
 }
@@ -1259,6 +1440,17 @@ mod tests {
         assert_eq!(db.structure("F_Row", &own).unwrap().as_deref(), Some("/Game/A/F_Row.F_Row"));
         let nowhere = super::TypeScope { folder: "/Game/Shop", uses: &[] };
         assert!(db.structure("F_Row", &nowhere).unwrap_err().to_string().contains("ambiguous"));
+    }
+
+    #[test]
+    fn an_array_of_objects_goes_where_one_of_their_base_is_expected() {
+        use super::Ty;
+        let db = TypeDb::parse(r#"{"classes": {"/Script/A.Base": {}, "/Script/A.Sub": {"super": "/Script/A.Base"}}}"#).unwrap();
+        let array = |t: Ty| Ty::Array(Box::new(t));
+        let (base, sub) = (Ty::Object("/Script/A.Base".into()), Ty::Object("/Script/A.Sub".into()));
+        assert!(db.assignable(&array(sub.clone()), &array(base.clone())));
+        assert!(!db.assignable(&array(base), &array(sub)));
+        assert!(!db.assignable(&array(Ty::Int), &array(Ty::Float)));
     }
 
     #[test]

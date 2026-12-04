@@ -1,0 +1,12 @@
+blueprint BP_LoomConstructed : Actor at /Game/Loom/Examples/constructed/BP_LoomConstructed
+
+var Built: int = 0
+
+// Runs as the actor is made, before it begins play.
+on UserConstructionScript {
+    Built = Built + 1
+}
+
+fn Total() -> int {
+    return Built
+}

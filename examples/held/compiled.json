@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "ops": [
+    {"op":"blueprint","path":"/Game/Loom/Examples/held/BP_LoomHeld","parent":"/Script/Engine.Actor","source":"examples/held/BP_LoomHeld.lm"},
+    {"op":"component","name":"Mesh","class":"/Script/GeometryFramework.DynamicMeshComponent","fields":[{"name":"MeshObject.bEnableMeshGenerator","value":"true"}]},
+    {"op":"compile"},
+    {"op":"save"}
+  ]
+}

@@ -1,5 +1,5 @@
 {
-  "version": 0,
+  "version": 1,
   "ops": [
     {"op":"blueprint","path":"/Game/Loom/Examples/params/BP_LoomParams","parent":"/Script/Engine.Actor","source":"examples/params/BP_LoomParams.lm"},
     {"op":"function","name":"Label","params":[{"name":"name","type":"string"},{"name":"prefix","type":"string","default":"the "},{"name":"suffix","type":"string","default":"!"}],"returns":[{"name":"ReturnValue","type":"string"}],"description":"A call may leave out the last parameters, which then take their defaults."},
@@ -8,6 +8,8 @@
     {"op":"function","name":"Given","returns":[{"name":"ReturnValue","type":"string"}]},
     {"op":"function","name":"Library","returns":[{"name":"ReturnValue","type":"float"}],"description":"Another Blueprint's function, its defaults taken as its own calls take them."},
     {"op":"function","name":"LibraryGiven","returns":[{"name":"ReturnValue","type":"float"}]},
+    {"op":"function","name":"Shout","params":[{"name":"name","type":"string","by_ref":true,"constant":true}],"returns":[{"name":"ReturnValue","type":"string"}],"description":"A const ref is passed by reference but never changed, so a call may pass it any value."},
+    {"op":"function","name":"Shouted","returns":[{"name":"ReturnValue","type":"string"}]},
     {"op":"node","graph":"Label","id":"Label/entry","kind":"entry"},
     {"op":"node","graph":"Label","id":"Label/pure1","kind":"call","function":"/Script/Engine.KismetStringLibrary:Concat_StrStr"},
     {"op":"link","from":"Label/entry.prefix","to":"Label/pure1.A"},
@@ -61,6 +63,20 @@
     {"op":"node","graph":"LibraryGiven","id":"LibraryGiven/return2","kind":"result"},
     {"op":"link","from":"LibraryGiven/call1.then","to":"LibraryGiven/return2.execute"},
     {"op":"link","from":"LibraryGiven/call1.ReturnValue","to":"LibraryGiven/return2.ReturnValue"},
+    {"op":"node","graph":"Shout","id":"Shout/entry","kind":"entry"},
+    {"op":"node","graph":"Shout","id":"Shout/pure1","kind":"call","function":"/Script/Engine.KismetStringLibrary:Concat_StrStr"},
+    {"op":"link","from":"Shout/entry.name","to":"Shout/pure1.A"},
+    {"op":"default","pin":"Shout/pure1.B","value":"!"},
+    {"op":"node","graph":"Shout","id":"Shout/return2","kind":"result"},
+    {"op":"link","from":"Shout/entry.then","to":"Shout/return2.execute"},
+    {"op":"link","from":"Shout/pure1.ReturnValue","to":"Shout/return2.ReturnValue"},
+    {"op":"node","graph":"Shouted","id":"Shouted/entry","kind":"entry"},
+    {"op":"node","graph":"Shouted","id":"Shouted/call1","kind":"call","function":"self:Shout"},
+    {"op":"link","from":"Shouted/entry.then","to":"Shouted/call1.execute"},
+    {"op":"default","pin":"Shouted/call1.name","value":"door"},
+    {"op":"node","graph":"Shouted","id":"Shouted/return2","kind":"result"},
+    {"op":"link","from":"Shouted/call1.then","to":"Shouted/return2.execute"},
+    {"op":"link","from":"Shouted/call1.ReturnValue","to":"Shouted/return2.ReturnValue"},
     {"op":"compile"},
     {"op":"save"}
   ]

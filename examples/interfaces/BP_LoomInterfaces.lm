@@ -4,6 +4,7 @@ implements MovieSceneEasingFunction
 
 var Ticks: int = 0
 var Elapsed: float = 0.0
+var Kinds: set<name> = []
 var Easing: MovieSceneEasingFunction
 
 // An event of an interface, which returns nothing, so its handler is an event.
@@ -49,11 +50,11 @@ fn Held() -> float {
 }
 
 fn ImplementedHere() -> bool {
-    return implements(self, MovieSceneEasingFunction)
+    return KismetSystemLibrary.DoesImplementInterface(self, MovieSceneEasingFunction)
 }
 
 fn ImplementedByAnother() -> bool {
-    return implements(construct(HorizontalBox, self), MovieSceneEasingFunction)
+    return KismetSystemLibrary.DoesImplementInterface(construct(HorizontalBox, self), MovieSceneEasingFunction)
 }
 
 // On an object that does not implement the interfaces, the calls do nothing, and a value comes
@@ -62,4 +63,8 @@ fn OnAnother() -> float {
     let box = construct(HorizontalBox, self)
     cast(box, DataflowSimulationActor).PreDataflowSimulationTick(1.0, 3.0)
     return cast(box, MovieSceneEasingFunction).OnEvaluate(0.5)
+}
+
+fn KindCount() -> int {
+    return Kinds.Length()
 }

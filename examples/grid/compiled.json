@@ -1,5 +1,5 @@
 {
-  "version": 0,
+  "version": 1,
   "ops": [
     {"op":"blueprint","path":"/Game/Loom/Examples/grid/BP_LoomGrid","parent":"/Script/Engine.Actor","source":"examples/grid/BP_LoomGrid.lm"},
     {"op":"variable","name":"Cells","type":"int","default":"0"},
@@ -19,7 +19,7 @@
     {"op":"node","graph":"Fill","id":"Fill/pure5","kind":"call","function":"/Script/Engine.KismetMathLibrary:Less_IntInt"},
     {"op":"link","from":"Fill/get4.y","to":"Fill/pure5.A"},
     {"op":"link","from":"Fill/entry.height","to":"Fill/pure5.B"},
-    {"op":"node","graph":"Fill","id":"Fill/while6","kind":"branch"},
+    {"op":"node","graph":"Fill","id":"Fill/while6","kind":"generic","class":"/Script/BlueprintGraph.K2Node_IfThenElse"},
     {"op":"link","from":"Fill/set3.then","to":"Fill/while6.execute"},
     {"op":"link","from":"Fill/pure5.ReturnValue","to":"Fill/while6.Condition"},
     {"op":"node","graph":"Fill","id":"Fill/set7","kind":"set","var":"x","scope":"local"},
@@ -29,7 +29,7 @@
     {"op":"node","graph":"Fill","id":"Fill/pure9","kind":"call","function":"/Script/Engine.KismetMathLibrary:Less_IntInt"},
     {"op":"link","from":"Fill/get8.x","to":"Fill/pure9.A"},
     {"op":"link","from":"Fill/entry.width","to":"Fill/pure9.B"},
-    {"op":"node","graph":"Fill","id":"Fill/while10","kind":"branch"},
+    {"op":"node","graph":"Fill","id":"Fill/while10","kind":"generic","class":"/Script/BlueprintGraph.K2Node_IfThenElse"},
     {"op":"link","from":"Fill/set7.then","to":"Fill/while10.execute"},
     {"op":"link","from":"Fill/pure9.ReturnValue","to":"Fill/while10.Condition"},
     {"op":"node","graph":"Fill","id":"Fill/get11","kind":"get","var":"x","scope":"local"},

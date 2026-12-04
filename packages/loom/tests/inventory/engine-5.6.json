@@ -1,0 +1,2799 @@
+{
+  "components": [
+    "/Script/Engine.SceneComponent",
+    "/Script/MediaAssets.MediaSoundComponent",
+    "/Script/Engine.SkeletalMeshComponent",
+    "/Script/UMG.WidgetComponent",
+    "/Script/UMG.WidgetInteractionComponent",
+    "/Script/Engine.CameraComponent",
+    "/Script/CinematicCamera.CineCameraComponent",
+    "/Script/Engine.StaticMeshComponent",
+    "/Script/Engine.InstancedStaticMeshComponent",
+    "/Script/Engine.HierarchicalInstancedStaticMeshComponent",
+    "/Script/ChaosSolverEngine.ChaosDebugDrawComponent",
+    "/Script/ChaosSolverEngine.ChaosEventListenerComponent",
+    "/Script/FieldSystemEngine.FieldSystemComponent",
+    "/Script/FieldSystemEngine.FieldSystemMetaDataProcessingResolution",
+    "/Script/FieldSystemEngine.FieldSystemMetaDataFilter",
+    "/Script/FieldSystemEngine.UniformInteger",
+    "/Script/FieldSystemEngine.RadialIntMask",
+    "/Script/FieldSystemEngine.UniformScalar",
+    "/Script/FieldSystemEngine.WaveScalar",
+    "/Script/FieldSystemEngine.RadialFalloff",
+    "/Script/FieldSystemEngine.PlaneFalloff",
+    "/Script/FieldSystemEngine.BoxFalloff",
+    "/Script/FieldSystemEngine.NoiseField",
+    "/Script/FieldSystemEngine.UniformVector",
+    "/Script/FieldSystemEngine.RadialVector",
+    "/Script/FieldSystemEngine.RandomVector",
+    "/Script/FieldSystemEngine.OperatorField",
+    "/Script/FieldSystemEngine.ToIntegerField",
+    "/Script/FieldSystemEngine.ToFloatField",
+    "/Script/FieldSystemEngine.CullingField",
+    "/Script/FieldSystemEngine.ReturnResultsTerminal",
+    "/Script/ISMPool.ISMPoolComponent",
+    "/Script/GeometryCollectionEngine.ChaosDestructionListener",
+    "/Script/GeometryCollectionEngine.GeometryCollectionComponent",
+    "/Script/GeometryCollectionEngine.GeometryCollectionDebugDrawComponent",
+    "/Script/GeometryCollectionEngine.GeometryCollectionISMPoolComponent",
+    "/Script/NavigationSystem.NavigationInvokerComponent",
+    "/Script/NavigationSystem.NavLinkComponent",
+    "/Script/NavigationSystem.NavModifierComponent",
+    "/Script/NavigationSystem.SplineNavModifierComponent",
+    "/Script/GameplayTasks.GameplayTasksComponent",
+    "/Script/AIModule.BehaviorTreeComponent",
+    "/Script/AIModule.BlackboardComponent",
+    "/Script/AIModule.AIPerceptionComponent",
+    "/Script/AIModule.AIPerceptionStimuliSourceComponent",
+    "/Script/AIModule.PawnSensingComponent",
+    "/Script/HeadMountedDisplay.MotionControllerComponent",
+    "/Script/InteractiveToolsFramework.ViewAdjustedStaticMeshGizmoComponent",
+    "/Script/Renderer.SparseVolumeTextureViewerComponent",
+    "/Script/Engine.ChildActorComponent",
+    "/Script/Engine.InstancedSkinnedMeshComponent",
+    "/Script/Engine.NetworkPhysicsSettingsComponent",
+    "/Script/Engine.PhysicsThrusterComponent",
+    "/Script/Engine.PlanarReflectionComponent",
+    "/Script/Engine.SceneCaptureComponent2D",
+    "/Script/Engine.SceneCaptureComponentCube",
+    "/Script/Engine.SkyLightComponent",
+    "/Script/Engine.StereoLayerComponent",
+    "/Script/Engine.TextRenderComponent",
+    "/Script/Engine.VectorFieldComponent",
+    "/Script/Engine.SkyAtmosphereComponent",
+    "/Script/Engine.AtmosphericFogComponent",
+    "/Script/Engine.CameraShakeSourceComponent",
+    "/Script/Engine.ApplicationLifecycleComponent",
+    "/Script/Engine.ArrowComponent",
+    "/Script/Engine.AudioComponent",
+    "/Script/Engine.BillboardComponent",
+    "/Script/Engine.BoxComponent",
+    "/Script/Engine.CapsuleComponent",
+    "/Script/Engine.DecalComponent",
+    "/Script/Engine.DirectionalLightComponent",
+    "/Script/Engine.SphereComponent",
+    "/Script/Engine.ExponentialHeightFogComponent",
+    "/Script/Engine.ForceFeedbackComponent",
+    "/Script/Engine.HeterogeneousVolumeComponent",
+    "/Script/Engine.InterpToMovementComponent",
+    "/Script/Engine.LocalFogVolumeComponent",
+    "/Script/Engine.LODSyncComponent",
+    "/Script/Engine.MaterialBillboardComponent",
+    "/Script/Engine.PawnNoiseEmitterComponent",
+    "/Script/Engine.PlatformEventsComponent",
+    "/Script/Engine.PointLightComponent",
+    "/Script/Engine.PoseableMeshComponent",
+    "/Script/Engine.PostProcessComponent",
+    "/Script/Engine.ProjectileMovementComponent",
+    "/Script/Engine.RectLightComponent",
+    "/Script/Engine.RotatingMovementComponent",
+    "/Script/Engine.SplineComponent",
+    "/Script/Engine.SplineMeshComponent",
+    "/Script/Engine.SpotLightComponent",
+    "/Script/Engine.VolumetricCloudComponent",
+    "/Script/Engine.WorldPartitionStreamingSourceComponent",
+    "/Script/Engine.FloatingPawnMovement",
+    "/Script/Engine.SpringArmComponent",
+    "/Script/Engine.ParticleSystemComponent",
+    "/Script/Engine.PhysicalAnimationComponent",
+    "/Script/Engine.PhysicsConstraintComponent",
+    "/Script/Engine.PhysicsHandleComponent",
+    "/Script/Engine.RadialForceComponent",
+    "/Script/Engine.PhysicsFieldComponent",
+    "/Script/Engine.VOIPTalker",
+    "/Script/ProceduralMeshComponent.ProceduralMeshComponent",
+    "/Script/CameraCalibrationCore.CalibrationPointComponent",
+    "/Script/ComputeFramework.ComputeGraphComponent",
+    "/Script/Niagara.NiagaraComponent",
+    "/Script/GeometryCache.GeometryCacheComponent",
+    "/Script/HairStrandsCore.GroomComponent",
+    "/Script/CompositeCore.HoldoutCompositeComponent",
+    "/Script/ControlRig.ControlRigComponent",
+    "/Script/MetaHumanSDKRuntime.MetaHumanComponentUE",
+    "/Script/Paper2D.PaperFlipbookComponent",
+    "/Script/Paper2D.PaperGroupedSpriteComponent",
+    "/Script/Paper2D.PaperSpriteComponent",
+    "/Script/Paper2D.PaperTileMapComponent",
+    "/Script/IKRig.IKRigComponent",
+    "/Script/GeometryFramework.DynamicMeshComponent",
+    "/Script/ModelingComponents.LineSetComponent",
+    "/Script/ModelingComponents.PointSetComponent",
+    "/Script/GameplayCameras.GameplayCameraParameterSetterComponent",
+    "/Script/GameplayCameras.GameplayCameraComponent",
+    "/Script/GameplayCameras.GameplayCameraRigComponent",
+    "/Script/GameplayCameras.GameplayControlRotationComponent",
+    "/Script/FacialAnimation.AudioCurveSourceComponent",
+    "/Script/DataflowEnginePlugin.DataflowComponent",
+    "/Script/ActorSequence.ActorSequenceComponent",
+    "/Script/AudioCapture.AudioCaptureComponent",
+    "/Script/CableComponent.CableComponent",
+    "/Script/CustomMeshComponent.CustomMeshComponent",
+    "/Script/HairStrandsSolver.GroomSolverComponent",
+    "/Script/Synthesis.ModularSynthComponent",
+    "/Script/Synthesis.EnvelopeFollowerListener",
+    "/Script/Synthesis.GranularSynth",
+    "/Script/Synthesis.SynthComponentMonoWaveTable",
+    "/Script/Synthesis.SynthComponentToneGenerator",
+    "/Script/Synthesis.SynthSamplePlayer"
+  ],
+  "engine": "5.6.1",
+  "macros": {
+    "/Engine/ArtTools/RenderToTexture/Macros/RenderToTextureMacros.RenderToTextureMacros:2D Grid Execution Macro": [
+      "Center Location: struct:/Script/CoreUObject.Vector",
+      "Sector Size: real:double",
+      "X: int",
+      "Y: int"
+    ],
+    "/Engine/ArtTools/RenderToTexture/Macros/RenderToTextureMacros.RenderToTextureMacros:Array to HLSL Float Array": [
+      "Float Array: array<real:double>",
+      "Float2 Array: array<struct:/Script/CoreUObject.Vector2D>",
+      "Float3 Array: array<struct:/Script/CoreUObject.Vector>",
+      "Float4 Array: array<struct:/Script/CoreUObject.LinearColor>",
+      "String Array: array<string>",
+      "Variable Name: string",
+      "Variable String array as Values: bool",
+      "Variable Type: byte:/Engine/ArtTools/RenderToTexture/Enums/EFloatTypes.EFloatTypes"
+    ],
+    "/Engine/ArtTools/RenderToTexture/Macros/RenderToTextureMacros.RenderToTextureMacros:Array to HLSL Int Array": [
+      "Float Array: array<real:double>",
+      "Float2 Array: array<struct:/Script/CoreUObject.Vector2D>",
+      "Float3 Array: array<struct:/Script/CoreUObject.Vector>",
+      "Float4 Array: array<struct:/Script/CoreUObject.LinearColor>",
+      "String Array: array<string>",
+      "Variable Name: string",
+      "Variable String array as Values: bool",
+      "Variable Type: byte:/Engine/ArtTools/RenderToTexture/Enums/EIntTypes.EIntTypes"
+    ],
+    "/Engine/EditorBlueprintResources/ActorComponentMacros.ActorComponentMacros:Switch Has Authority": [],
+    "/Engine/EditorBlueprintResources/ActorMacros.ActorMacros:Create and Assign RenderTarget": [
+      "Clear Color: struct:/Script/CoreUObject.LinearColor",
+      "Format: byte:/Script/Engine.ETextureRenderTargetFormat",
+      "Height: int",
+      "RenderTarget: object:/Script/Engine.TextureRenderTarget2D",
+      "Width: int"
+    ],
+    "/Engine/EditorBlueprintResources/ActorMacros.ActorMacros:Switch Has Authority": [],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:Can Execute Cosmetic Events": [],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:CompareFloat": [
+      "CompareWith: real:double",
+      "Input: real:double"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:CompareInt": [
+      "CompareWith: int",
+      "Input: int"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:Create and Assign MID": [
+      "Creation Flags: byte:/Script/Engine.EMIDCreationFlags",
+      "MID: object:/Script/Engine.MaterialInstanceDynamic",
+      "Optional Name: name",
+      "Parent: object:/Script/Engine.MaterialInterface"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:CreateTransaction": [
+      "Context: string",
+      "Description: text"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:DecrementFloat": [
+      "Value: real:double"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:DecrementInt": [
+      "Value: int"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:Do N": [
+      "n: int"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:DoOnce": [
+      "Start Closed: bool"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:FlipFlop": [],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:ForEachLoop": [
+      "Array: array<wildcard>"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:ForEachLoopWithBreak": [
+      "Array: array<wildcard>"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:ForLoop": [
+      "FirstIndex: int",
+      "LastIndex: int"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:ForLoopWithBreak": [
+      "FirstIndex: int",
+      "LastIndex: int"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:Gate": [
+      "bStartClosed: bool"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:IncrementFloat": [
+      "Value: real:double"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:IncrementInt": [
+      "Value: int"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:IsValid": [
+      "InputObject: object:/Script/CoreUObject.Object"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:ManipulateFloatInternal": [
+      "FloatRef: real:double",
+      "NewValue: real:double"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:ManipulateIntInternal": [
+      "IntegerRef: int",
+      "NewValue: int"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:NegateFloat": [
+      "Value: real:double"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:NegateInt": [
+      "Value: int"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:ReverseForEachLoop": [
+      "Array: array<wildcard>"
+    ],
+    "/Engine/EditorBlueprintResources/StandardMacros.StandardMacros:WhileLoop": [
+      "Condition: bool"
+    ]
+  },
+  "nodes": {
+    "/Script/AIGraph.K2Node_AIMoveTo": {
+      "inputs": [
+        [
+          "AcceptanceRadius: real:float",
+          "Destination: struct:/Script/CoreUObject.Vector",
+          "Pawn: object:/Script/Engine.Pawn",
+          "TargetActor: object:/Script/Engine.Actor",
+          "bStopOnOverlap: bool"
+        ]
+      ],
+      "module": "AIGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_AimOffsetLookAt": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AnimGraph.AnimGraphNode_AnimDynamics": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink",
+          "ExternalForce: struct:/Script/CoreUObject.Vector"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_ApplyAdditive": {
+      "inputs": [
+        [
+          "Additive: struct:/Script/Engine.PoseLink",
+          "Alpha: real:float",
+          "Base: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_ApplyLimits": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_ApplyMeshSpaceAdditive": {
+      "inputs": [
+        [
+          "Additive: struct:/Script/Engine.PoseLink",
+          "Alpha: real:float",
+          "Base: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_BlendBoneByChannel": {
+      "inputs": [
+        [
+          "A: struct:/Script/Engine.PoseLink",
+          "Alpha: real:float",
+          "B: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_BlendListByBool": {
+      "inputs": [
+        [
+          "BlendPose_0: struct:/Script/Engine.PoseLink",
+          "BlendPose_1: struct:/Script/Engine.PoseLink",
+          "BlendTime_0: real:float",
+          "BlendTime_1: real:float",
+          "bActiveValue: bool"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_BlendListByEnum": {
+      "inputs": [
+        [
+          "ActiveEnumValue: byte",
+          "BlendPose_0: struct:/Script/Engine.PoseLink",
+          "BlendTime_0: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_BlendListByInt": {
+      "inputs": [
+        [
+          "ActiveChildIndex: int",
+          "BlendPose_0: struct:/Script/Engine.PoseLink",
+          "BlendTime_0: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_BlendSpaceEvaluator": {
+      "inputs": [
+        [
+          "NormalizedTime: real:float",
+          "X: real:float",
+          "Y: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_BlendSpaceGraph": {
+      "inputs": [
+        [
+          "X: real:float",
+          "Y: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_BlendSpacePlayer": {
+      "inputs": [
+        [
+          "X: real:float",
+          "Y: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_BlendSpaceSampleResult": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AnimGraph.AnimGraphNode_BoneDrivenController": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_CCDIK": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink",
+          "EffectorLocation: struct:/Script/CoreUObject.Vector"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_CallFunction": {
+      "inputs": [
+        [
+          "A: real:float",
+          "B: real:float",
+          "G: real:float",
+          "InOutColor: struct:/Script/CoreUObject.LinearColor",
+          "R: real:float",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "A: real:float",
+          "H: real:float",
+          "InOutColor: struct:/Script/CoreUObject.LinearColor",
+          "S: real:float",
+          "Source: struct:/Script/Engine.PoseLink",
+          "V: real:float"
+        ],
+        [
+          "A: set<wildcard>",
+          "B: set<wildcard>",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "A: set<wildcard>",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "A: struct:/Script/CoreUObject.Quat",
+          "B: struct:/Script/CoreUObject.Quat",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "A: struct:/Script/CoreUObject.Vector",
+          "InAddVect: struct:/Script/CoreUObject.Vector",
+          "InRadius: real:float",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "A: struct:/Script/CoreUObject.Vector",
+          "InVector: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "A: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "A: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Tolerance: real:float"
+        ],
+        [
+          "A: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink",
+          "X: real:double",
+          "Y: real:double",
+          "Z: real:double"
+        ],
+        [
+          "A: struct:/Script/CoreUObject.Vector2D",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Tolerance: real:float"
+        ],
+        [
+          "A: struct:/Script/CoreUObject.Vector2D",
+          "Source: struct:/Script/Engine.PoseLink",
+          "X: real:double",
+          "Y: real:double"
+        ],
+        [
+          "A: struct:/Script/CoreUObject.Vector4",
+          "InVector: struct:/Script/CoreUObject.Vector4",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "A: struct:/Script/CoreUObject.Vector4",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Tolerance: real:float"
+        ],
+        [
+          "A: struct:/Script/CoreUObject.Vector4",
+          "Source: struct:/Script/Engine.PoseLink",
+          "W: real:double",
+          "X: real:double",
+          "Y: real:double",
+          "Z: real:double"
+        ],
+        [
+          "AlphaBlendOption: byte:/Script/Engine.EAlphaBlendOption",
+          "BlendProfile: object:/Script/Engine.BlendProfile",
+          "BlendType: byte:/Script/Engine.ETransitionLogicType",
+          "CustomBlendCurve: object:/Script/Engine.CurveFloat",
+          "Duration: real:float",
+          "Node: struct:/Script/AnimGraphRuntime.AnimationStateMachineReference",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetState: name",
+          "UpdateContext: struct:/Script/Engine.AnimUpdateContext"
+        ],
+        [
+          "Angle: real:float",
+          "Direction: struct:/Script/CoreUObject.Vector",
+          "Length: real:float",
+          "LogCategory: name",
+          "ObjectColor: struct:/Script/CoreUObject.LinearColor",
+          "Origin: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Text: string",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bAddToMessageLog: bool",
+          "bWireframe: bool"
+        ],
+        [
+          "AngularVelocity: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink",
+          "SpringState: struct:/Script/Engine.QuaternionSpringState"
+        ],
+        [
+          "ArrowHeadSize: real:float",
+          "CategoryName: name",
+          "ObjectColor: struct:/Script/CoreUObject.LinearColor",
+          "SegmentEnd: struct:/Script/CoreUObject.Vector",
+          "SegmentStart: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Text: string",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bAddToMessageLog: bool"
+        ],
+        [
+          "AssetGroup: name",
+          "SaveToConfig: bool",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "Axis: byte:/Script/CoreUObject.EAxis",
+          "AxisVector: struct:/Script/CoreUObject.Vector",
+          "M: struct:/Script/CoreUObject.Matrix",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "Base: struct:/Script/CoreUObject.Vector",
+          "HalfHeight: real:float",
+          "LogCategory: name",
+          "ObjectColor: struct:/Script/CoreUObject.LinearColor",
+          "Radius: real:float",
+          "Rotation: struct:/Script/CoreUObject.Quat",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Text: string",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bAddToMessageLog: bool",
+          "bWireframe: bool"
+        ],
+        [
+          "BlendListBase: struct:/Script/AnimGraphRuntime.BlendListBaseReference",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "BlendSpace: struct:/Script/AnimGraphRuntime.BlendSpaceReference",
+          "NewPosition: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "BlendSpacePlayer: struct:/Script/AnimGraphRuntime.BlendSpacePlayerReference",
+          "NewPosition: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "BoxShape: struct:/Script/CoreUObject.Box",
+          "LogCategory: name",
+          "ObjectColor: struct:/Script/CoreUObject.LinearColor",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Text: string",
+          "Transform: struct:/Script/CoreUObject.Transform",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bAddToMessageLog: bool",
+          "bWireframe: bool"
+        ],
+        [
+          "BoxShape: struct:/Script/CoreUObject.Box",
+          "LogCategory: name",
+          "ObjectColor: struct:/Script/CoreUObject.LinearColor",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Text: string",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bAddToMessageLog: bool",
+          "bWireframe: bool"
+        ],
+        [
+          "CategoryName: name",
+          "Center: struct:/Script/CoreUObject.Vector",
+          "ObjectColor: struct:/Script/CoreUObject.LinearColor",
+          "Radius: real:float",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Text: string",
+          "Thickness: real:float",
+          "UpAxis: struct:/Script/CoreUObject.Vector",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bAddToMessageLog: bool",
+          "bWireframe: bool"
+        ],
+        [
+          "CategoryName: name",
+          "ObjectColor: struct:/Script/CoreUObject.LinearColor",
+          "SegmentEnd: struct:/Script/CoreUObject.Vector",
+          "SegmentStart: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Text: string",
+          "Thickness: real:float",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bAddToMessageLog: bool"
+        ],
+        [
+          "Center: struct:/Script/CoreUObject.Vector",
+          "LogCategory: name",
+          "ObjectColor: struct:/Script/CoreUObject.LinearColor",
+          "Radius: real:float",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Text: string",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bAddToMessageLog: bool",
+          "bWireframe: bool"
+        ],
+        [
+          "Column: byte:/Script/Engine.EMatrixColumns",
+          "M: struct:/Script/CoreUObject.Matrix",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Value: struct:/Script/CoreUObject.Vector"
+        ],
+        [
+          "DebugThickness: real:float",
+          "HeightOffset: real:float",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Trajectory: struct:/Script/Engine.TransformTrajectory",
+          "World: object:/Script/Engine.World"
+        ],
+        [
+          "DestinationOwner: object:/Script/CoreUObject.Object",
+          "Source: struct:/Script/Engine.PoseLink",
+          "SourceOwner: object:/Script/CoreUObject.Object"
+        ],
+        [
+          "End: struct:/Script/CoreUObject.Vector",
+          "LogCategory: name",
+          "ObjectColor: struct:/Script/CoreUObject.LinearColor",
+          "Radius: real:float",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Start: struct:/Script/CoreUObject.Vector",
+          "Text: string",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bAddToMessageLog: bool",
+          "bWireframe: bool"
+        ],
+        [
+          "Euler: struct:/Script/CoreUObject.Vector",
+          "Q: struct:/Script/CoreUObject.Quat",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "FilterClass: class:/Script/Engine.Actor",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<object:/Script/Engine.Actor>"
+        ],
+        [
+          "FirstIndex: int",
+          "SecondIndex: int",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<wildcard>"
+        ],
+        [
+          "InColor: struct:/Script/CoreUObject.Color",
+          "InOutColor: struct:/Script/CoreUObject.LinearColor",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "InColor: struct:/Script/CoreUObject.LinearColor",
+          "InOutColor: struct:/Script/CoreUObject.LinearColor",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "InGuid: struct:/Script/CoreUObject.Guid",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "InOutColor: struct:/Script/CoreUObject.LinearColor",
+          "InSRGB: struct:/Script/CoreUObject.Color",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "InOutColor: struct:/Script/CoreUObject.LinearColor",
+          "InTemperature: real:float",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "InOutColor: struct:/Script/CoreUObject.LinearColor",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "InOutTagContainer: struct:/Script/GameplayTags.GameplayTagContainer",
+          "InTagContainer: struct:/Script/GameplayTags.GameplayTagContainer",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "InPoints: array<struct:/Script/CoreUObject.Vector>",
+          "SampleSurfaceNormal: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bDebugDraw: bool"
+        ],
+        [
+          "InString: string",
+          "Source: struct:/Script/Engine.PoseLink",
+          "bPrintToLog: bool"
+        ],
+        [
+          "Index: int",
+          "Item: wildcard",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<wildcard>",
+          "bSizeToFit: bool"
+        ],
+        [
+          "Index: int",
+          "NewItem: wildcard",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<wildcard>"
+        ],
+        [
+          "IndexToRemove: int",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<wildcard>"
+        ],
+        [
+          "Items: array<wildcard>",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetSet: set<wildcard>"
+        ],
+        [
+          "Key: wildcard",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetMap: map<wildcard,wildcard>",
+          "Value: wildcard"
+        ],
+        [
+          "Location: struct:/Script/CoreUObject.Vector",
+          "LogCategory: name",
+          "ObjectColor: struct:/Script/CoreUObject.LinearColor",
+          "Radius: real:float",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Text: string",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bAddToMessageLog: bool"
+        ],
+        [
+          "LogCategory: name",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Text: string",
+          "WorldContextObject: object:/Script/CoreUObject.Object",
+          "bAddToMessageLog: bool"
+        ],
+        [
+          "M: struct:/Script/CoreUObject.Matrix",
+          "NewOrigin: struct:/Script/CoreUObject.Vector",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "M: struct:/Script/CoreUObject.Matrix",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Tolerance: real:float"
+        ],
+        [
+          "NewItem: wildcard",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetSet: set<wildcard>"
+        ],
+        [
+          "NewItems: array<wildcard>",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetSet: set<wildcard>"
+        ],
+        [
+          "NewSeed: int",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Stream: struct:/Script/CoreUObject.RandomStream"
+        ],
+        [
+          "Node: struct:/Script/Engine.AnimNodeReference",
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "Q: struct:/Script/CoreUObject.Quat",
+          "Source: struct:/Script/Engine.PoseLink",
+          "Tolerance: real:float"
+        ],
+        [
+          "Q: struct:/Script/CoreUObject.Quat",
+          "Source: struct:/Script/Engine.PoseLink",
+          "W: real:float",
+          "X: real:float",
+          "Y: real:float",
+          "Z: real:float"
+        ],
+        [
+          "RandomStream: struct:/Script/CoreUObject.RandomStream",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<wildcard>"
+        ],
+        [
+          "Size: int",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<wildcard>"
+        ],
+        [
+          "SortOrder: byte:/Script/Engine.EArraySortOrder",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<byte>",
+          "bStableSort: bool"
+        ],
+        [
+          "SortOrder: byte:/Script/Engine.EArraySortOrder",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<int64>",
+          "bStableSort: bool"
+        ],
+        [
+          "SortOrder: byte:/Script/Engine.EArraySortOrder",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<int>",
+          "bStableSort: bool"
+        ],
+        [
+          "SortOrder: byte:/Script/Engine.EArraySortOrder",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<name>",
+          "bLexicalSort: bool",
+          "bStableSort: bool"
+        ],
+        [
+          "SortOrder: byte:/Script/Engine.EArraySortOrder",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<real:double>",
+          "bStableSort: bool"
+        ],
+        [
+          "SortOrder: byte:/Script/Engine.EArraySortOrder",
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<string>",
+          "bStableSort: bool"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "SourceArray: array<wildcard>",
+          "TargetArray: array<wildcard>"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "SpringState: struct:/Script/Engine.FloatSpringState"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "SpringState: struct:/Script/Engine.FloatSpringState",
+          "Velocity: real:float"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "SpringState: struct:/Script/Engine.QuaternionSpringState"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "SpringState: struct:/Script/Engine.VectorSpringState"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "SpringState: struct:/Script/Engine.VectorSpringState",
+          "Velocity: struct:/Script/CoreUObject.Vector"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "Stream: struct:/Script/CoreUObject.RandomStream"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "Tag: struct:/Script/GameplayTags.GameplayTag",
+          "TagContainer: struct:/Script/GameplayTags.GameplayTagContainer"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetArray: array<wildcard>"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetMap: map<wildcard,wildcard>"
+        ],
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "TargetSet: set<wildcard>"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_ComponentToLocalSpace": {
+      "inputs": [
+        [
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_Constraint": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_CopyBone": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink",
+          "bCopyRotation: bool",
+          "bCopyScale: bool",
+          "bCopyTranslation: bool"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_CopyBoneDelta": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink",
+          "bCopyRotation: bool",
+          "bCopyScale: bool",
+          "bCopyTranslation: bool"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_CopyPoseFromMesh": {
+      "inputs": [
+        [
+          "SourceMeshComponent: object:/Script/Engine.SkeletalMeshComponent"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_CurveSource": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "SourcePose: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_CustomTransitionResult": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AnimGraph.AnimGraphNode_DeadBlending": {
+      "inputs": [
+        [
+          "Source: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_Fabrik": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink",
+          "EffectorTransform: struct:/Script/CoreUObject.Transform"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_HandIKRetargeting": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink",
+          "HandFKWeight: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_IdentityPose": {
+      "inputs": [
+        []
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_Inertialization": {
+      "inputs": [
+        [
+          "Source: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_LayeredBoneBlend": {
+      "inputs": [
+        [
+          "BasePose: struct:/Script/Engine.PoseLink",
+          "BlendPoses_0: struct:/Script/Engine.PoseLink",
+          "BlendWeights_0: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_LegIK": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_LinkedAnimGraph": {
+      "inputs": [
+        []
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_LinkedAnimLayer": {
+      "inputs": [
+        []
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_LinkedInputPose": {
+      "inputs": [
+        []
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_LocalRefPose": {
+      "inputs": [
+        []
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_LocalToComponentSpace": {
+      "inputs": [
+        [
+          "LocalPose: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_LookAt": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_MakeDynamicAdditive": {
+      "inputs": [
+        [
+          "Additive: struct:/Script/Engine.PoseLink",
+          "Base: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_MeshRefPose": {
+      "inputs": [
+        []
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_Mirror": {
+      "inputs": [
+        [
+          "Source: struct:/Script/Engine.PoseLink",
+          "bMirror: bool"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_ModifyBone": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink",
+          "Rotation: struct:/Script/CoreUObject.Rotator",
+          "Scale: struct:/Script/CoreUObject.Vector",
+          "Translation: struct:/Script/CoreUObject.Vector"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_ModifyCurve": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "SourcePose: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_MultiWayBlend": {
+      "inputs": [
+        []
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_ObserveBone": {
+      "inputs": [
+        [
+          "AlphaCurveName: name",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink",
+          "bAlphaBoolEnabled: bool"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_PoseBlendNode": {
+      "inputs": [
+        [
+          "SourcePose: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_PoseByName": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AnimGraph.AnimGraphNode_PoseDriver": {
+      "inputs": [
+        [
+          "SourcePose: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_PoseSnapshot": {
+      "inputs": [
+        [
+          "SnapshotName: name"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_RandomPlayer": {
+      "inputs": [
+        []
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_ResetRoot": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_RigidBody": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink",
+          "ExternalForce: struct:/Script/CoreUObject.Vector"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_Root": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AnimGraph.AnimGraphNode_RotateRootBone": {
+      "inputs": [
+        [
+          "BasePose: struct:/Script/Engine.PoseLink",
+          "MeshToComponent: struct:/Script/CoreUObject.Rotator",
+          "Pitch: real:float",
+          "Yaw: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_RotationMultiplier": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink",
+          "Multiplier: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_RotationOffsetBlendSpace": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "BasePose: struct:/Script/Engine.PoseLink",
+          "X: real:float",
+          "Y: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_RotationOffsetBlendSpaceGraph": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "BasePose: struct:/Script/Engine.PoseLink",
+          "X: real:float",
+          "Y: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_SaveCachedPose": {
+      "inputs": [
+        [
+          "Pose: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_ScaleChainLength": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "InputPose: struct:/Script/Engine.PoseLink",
+          "TargetLocation: struct:/Script/CoreUObject.Vector"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_SequenceEvaluator": {
+      "inputs": [
+        [
+          "ExplicitTime: real:float"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_SequencePlayer": {
+      "inputs": [
+        []
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_Slot": {
+      "inputs": [
+        [
+          "Source: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_SplineIK": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_SpringBone": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_StateMachine": {
+      "inputs": [
+        []
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_StateResult": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AnimGraph.AnimGraphNode_Sync": {
+      "inputs": [
+        [
+          "Source: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_Trail": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_TransitionPoseEvaluator": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AnimGraph.AnimGraphNode_TransitionResult": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AnimGraph.AnimGraphNode_TwistCorrectiveNode": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_TwoBoneIK": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "ComponentPose: struct:/Script/Engine.ComponentSpacePoseLink",
+          "EffectorLocation: struct:/Script/CoreUObject.Vector",
+          "JointTargetLocation: struct:/Script/CoreUObject.Vector"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_TwoWayBlend": {
+      "inputs": [
+        [
+          "A: struct:/Script/Engine.PoseLink",
+          "Alpha: real:float",
+          "B: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.AnimGraphNode_UseCachedPose": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AnimGraph.K2Node_AnimGetter": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AnimGraph.K2Node_AnimNodeReference": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AnimGraph.K2Node_PlayMontage": {
+      "inputs": [
+        [
+          "InSkeletalMeshComponent: object:/Script/Engine.SkeletalMeshComponent",
+          "MontageToPlay: object:/Script/Engine.AnimMontage",
+          "PlayRate: real:float",
+          "StartingPosition: real:float",
+          "StartingSection: name",
+          "bShouldStopAllMontages: bool"
+        ]
+      ],
+      "module": "AnimGraph",
+      "palette": true
+    },
+    "/Script/AnimGraph.K2Node_TransitionRuleGetter": {
+      "inputs": [],
+      "module": "AnimGraph",
+      "palette": false
+    },
+    "/Script/AppleImageUtilsBlueprintSupport.K2Node_ConvertToHEIF": {
+      "inputs": [
+        [
+          "Quality: int",
+          "Rotate: byte:/Script/AppleImageUtils.ETextureRotationDirection",
+          "Scale: real:float",
+          "SourceImage: object:/Script/Engine.Texture",
+          "bUseGpu: bool",
+          "bWantColor: bool"
+        ]
+      ],
+      "module": "AppleImageUtilsBlueprintSupport",
+      "palette": true
+    },
+    "/Script/AppleImageUtilsBlueprintSupport.K2Node_ConvertToJPEG": {
+      "inputs": [
+        [
+          "Quality: int",
+          "Rotate: byte:/Script/AppleImageUtils.ETextureRotationDirection",
+          "Scale: real:float",
+          "SourceImage: object:/Script/Engine.Texture",
+          "bUseGpu: bool",
+          "bWantColor: bool"
+        ]
+      ],
+      "module": "AppleImageUtilsBlueprintSupport",
+      "palette": true
+    },
+    "/Script/AppleImageUtilsBlueprintSupport.K2Node_ConvertToPNG": {
+      "inputs": [
+        [
+          "Rotate: byte:/Script/AppleImageUtils.ETextureRotationDirection",
+          "Scale: real:float",
+          "SourceImage: object:/Script/Engine.Texture",
+          "bUseGpu: bool",
+          "bWantColor: bool"
+        ]
+      ],
+      "module": "AppleImageUtilsBlueprintSupport",
+      "palette": true
+    },
+    "/Script/AppleImageUtilsBlueprintSupport.K2Node_ConvertToTIFF": {
+      "inputs": [
+        [
+          "Rotate: byte:/Script/AppleImageUtils.ETextureRotationDirection",
+          "Scale: real:float",
+          "SourceImage: object:/Script/Engine.Texture",
+          "bUseGpu: bool",
+          "bWantColor: bool"
+        ]
+      ],
+      "module": "AppleImageUtilsBlueprintSupport",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_ActorBoundEvent": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_AddComponent": {
+      "inputs": [
+        [
+          "PointerIndex: int",
+          "RelativeTransform: struct:/Script/CoreUObject.Transform",
+          "VirtualUserIndex: int",
+          "bManualAttachment: bool",
+          "self: object:/Script/Engine.Actor"
+        ],
+        [
+          "RelativeTransform: struct:/Script/CoreUObject.Transform",
+          "bManualAttachment: bool",
+          "self: object:/Script/Engine.Actor"
+        ],
+        [
+          "self: object:/Script/Engine.Actor"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_AddComponentByClass": {
+      "inputs": [
+        [
+          "Class: class:/Script/Engine.ActorComponent",
+          "self: object:/Script/Engine.Actor"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_AddDelegate": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_AssignDelegate": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_AssignmentStatement": {
+      "inputs": [
+        [
+          "Value: wildcard",
+          "Variable: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_AsyncAction": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_BitmaskLiteral": {
+      "inputs": [
+        [
+          "Bitmask: int:bitmask"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_BreakStruct": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_CallArrayFunction": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_CallDataTableFunction": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_CallDelegate": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_CallFunction": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_CallFunctionOnMember": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_CallMaterialParameterCollectionFunction": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_CallParentFunction": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_CastByteToEnum": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_ClassDynamicCast": {
+      "inputs": [
+        [
+          "Class: class:/Script/CoreUObject.Object"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_ClearDelegate": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_CommutativeAssociativeBinaryOperator": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_ComponentBoundEvent": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_Composite": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_ConvertAsset": {
+      "inputs": [
+        [
+          "Input: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_Copy": {
+      "inputs": [
+        [
+          "Item: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_CreateDelegate": {
+      "inputs": [
+        [
+          "self: object:/Script/CoreUObject.Object"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_CustomEvent": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_DeadClass": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_DelegateSet": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_DoOnceMultiInput": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_DynamicCast": {
+      "inputs": [
+        [
+          "Object: wildcard:/Script/CoreUObject.Object"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_EaseFunction": {
+      "inputs": [
+        [
+          "A: wildcard",
+          "Alpha: real:double",
+          "B: wildcard",
+          "Function: byte:/Script/Engine.EEasingFunc"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_EnumEquality": {
+      "inputs": [
+        [
+          "A: wildcard",
+          "B: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_EnumInequality": {
+      "inputs": [
+        [
+          "A: wildcard",
+          "B: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_EnumLiteral": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_Event": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_ExecutionSequence": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_ForEachElementInEnum": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_FormatText": {
+      "inputs": [
+        [
+          "Format: text"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_FunctionEntry": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_FunctionResult": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GeneratedBoundEvent": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_GenericCreateObject": {
+      "inputs": [
+        [
+          "Class: class:/Script/CoreUObject.Object",
+          "self: object:/Script/CoreUObject.Object"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GenericToText": {
+      "inputs": [
+        [
+          "Value: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetArrayItem": {
+      "inputs": [
+        [
+          "Array: array<wildcard>",
+          "Dimension 1: int"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetClassDefaults": {
+      "inputs": [
+        [
+          "Class: class:/Script/CoreUObject.Object"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetDataTableRow": {
+      "inputs": [
+        [
+          "DataTable: object:/Script/Engine.DataTable",
+          "RowName: name"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetEditorProperty": {
+      "inputs": [
+        [
+          "Object: object:/Script/CoreUObject.Object",
+          "PropertyName: name"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetEditorSubsystem": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetEngineSubsystem": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetEnumeratorName": {
+      "inputs": [
+        [
+          "Enumerator: byte"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetEnumeratorNameAsString": {
+      "inputs": [
+        [
+          "Enumerator: byte"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetInputAxisKeyValue": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetInputAxisValue": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_GetInputVectorAxisValue": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_GetNumEnumEntries": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetSubsystem": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_GetSubsystemFromPC": {
+      "inputs": [
+        [
+          "PlayerController: object:/Script/Engine.PlayerController"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_IfThenElse": {
+      "inputs": [
+        [
+          "Condition: bool"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_InputAction": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_InputActionEvent": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_InputAxisEvent": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_InputAxisKeyEvent": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_InputKey": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_InputKeyEvent": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_InputTouch": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_InputTouchEvent": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_InputVectorAxisEvent": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_InstancedStruct": {
+      "inputs": [
+        [
+          "InstancedStruct: struct:/Script/CoreUObject.InstancedStruct"
+        ],
+        [
+          "InstancedStruct: struct:/Script/CoreUObject.InstancedStruct",
+          "Value: wildcard"
+        ],
+        [
+          "Value: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_Knot": {
+      "inputs": [
+        [
+          "InputPin: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_Literal": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_LoadAsset": {
+      "inputs": [
+        [
+          "Asset: softobject:/Script/CoreUObject.Object"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_LoadAssetClass": {
+      "inputs": [
+        [
+          "AssetClass: softclass:/Script/CoreUObject.Object"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_LocalVariable": {
+      "deprecated": true,
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_MacroInstance": {
+      "inputs": [
+        [],
+        [
+          "Array: array<wildcard>"
+        ],
+        [
+          "Center Location: struct:/Script/CoreUObject.Vector",
+          "Sector Size: real:double",
+          "X: int",
+          "Y: int"
+        ],
+        [
+          "Clear Color: struct:/Script/CoreUObject.LinearColor",
+          "Format: byte:/Script/Engine.ETextureRenderTargetFormat",
+          "Height: int",
+          "RenderTarget: object:/Script/Engine.TextureRenderTarget2D",
+          "Width: int"
+        ],
+        [
+          "CompareWith: int",
+          "Input: int"
+        ],
+        [
+          "CompareWith: real:double",
+          "Input: real:double"
+        ],
+        [
+          "Condition: bool"
+        ],
+        [
+          "Context: string",
+          "Description: text"
+        ],
+        [
+          "Creation Flags: byte:/Script/Engine.EMIDCreationFlags",
+          "MID: object:/Script/Engine.MaterialInstanceDynamic",
+          "Optional Name: name",
+          "Parent: object:/Script/Engine.MaterialInterface"
+        ],
+        [
+          "FirstIndex: int",
+          "LastIndex: int"
+        ],
+        [
+          "Float Array: array<real:double>",
+          "Float2 Array: array<struct:/Script/CoreUObject.Vector2D>",
+          "Float3 Array: array<struct:/Script/CoreUObject.Vector>",
+          "Float4 Array: array<struct:/Script/CoreUObject.LinearColor>",
+          "String Array: array<string>",
+          "Variable Name: string",
+          "Variable String array as Values: bool",
+          "Variable Type: byte:/Engine/ArtTools/RenderToTexture/Enums/EFloatTypes.EFloatTypes"
+        ],
+        [
+          "Float Array: array<real:double>",
+          "Float2 Array: array<struct:/Script/CoreUObject.Vector2D>",
+          "Float3 Array: array<struct:/Script/CoreUObject.Vector>",
+          "Float4 Array: array<struct:/Script/CoreUObject.LinearColor>",
+          "String Array: array<string>",
+          "Variable Name: string",
+          "Variable String array as Values: bool",
+          "Variable Type: byte:/Engine/ArtTools/RenderToTexture/Enums/EIntTypes.EIntTypes"
+        ],
+        [
+          "FloatRef: real:double",
+          "NewValue: real:double"
+        ],
+        [
+          "InputObject: object:/Script/CoreUObject.Object"
+        ],
+        [
+          "IntegerRef: int",
+          "NewValue: int"
+        ],
+        [
+          "Start Closed: bool"
+        ],
+        [
+          "Value: int"
+        ],
+        [
+          "Value: real:double"
+        ],
+        [
+          "bStartClosed: bool"
+        ],
+        [
+          "n: int"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_MakeArray": {
+      "inputs": [
+        [
+          "[0]: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_MakeMap": {
+      "inputs": [
+        [
+          "Key 0: wildcard",
+          "Value 0: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_MakeSet": {
+      "inputs": [
+        [
+          "[0]: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_MakeStruct": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_MakeVariable": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_MapForEach": {
+      "inputs": [
+        [
+          "MapPin: map<wildcard,wildcard>"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_MathExpression": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_Message": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_MultiGate": {
+      "inputs": [
+        [
+          "IsRandom: bool",
+          "Loop: bool",
+          "StartIndex: int"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_PromotableOperator": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_PureAssignmentStatement": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_RemoveDelegate": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_Select": {
+      "inputs": [
+        [
+          "Index: wildcard:index",
+          "Option 0: wildcard",
+          "Option 1: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_Self": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_SetEditorProperty": {
+      "inputs": [
+        [
+          "ChangeNotifyMode: byte:/Script/CoreUObject.EPropertyAccessChangeNotifyMode",
+          "Object: object:/Script/CoreUObject.Object",
+          "PropertyName: name",
+          "PropertyValue: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_SetFieldsInStruct": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_SetForEach": {
+      "inputs": [
+        [
+          "SetPin: set<wildcard>"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_SetVariableOnPersistentFrame": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_SpawnActor": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_SpawnActorFromClass": {
+      "inputs": [
+        [
+          "Class: class:/Script/Engine.Actor",
+          "CollisionHandlingOverride: byte:/Script/Engine.ESpawnActorCollisionHandlingMethod",
+          "Owner: object:/Script/Engine.Actor",
+          "SpawnTransform: struct:/Script/CoreUObject.Transform",
+          "TransformScaleMethod: byte:/Script/Engine.ESpawnActorScaleMethod"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_StructMemberGet": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_StructMemberSet": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_SwitchEnum": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_SwitchInteger": {
+      "inputs": [
+        [
+          "Selection: int"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_SwitchName": {
+      "inputs": [
+        [
+          "Selection: name"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_SwitchString": {
+      "inputs": [
+        [
+          "Selection: string"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_TemporaryVariable": {
+      "inputs": [
+        []
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_Timeline": {
+      "inputs": [
+        [
+          "NewTime: real:float"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_Tunnel": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_TunnelBoundary": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": false
+    },
+    "/Script/BlueprintGraph.K2Node_VariableGet": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_VariableSet": {
+      "inputs": [],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/BlueprintGraph.K2Node_VariableSetRef": {
+      "inputs": [
+        [
+          "Target: wildcard",
+          "Value: wildcard"
+        ]
+      ],
+      "module": "BlueprintGraph",
+      "palette": true
+    },
+    "/Script/ControlRigDeveloper.AnimGraphNode_ControlRig": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "Source: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "ControlRigDeveloper",
+      "palette": true
+    },
+    "/Script/Engine.EdGraphNode_Documentation": {
+      "inputs": [
+        []
+      ],
+      "module": "Engine",
+      "palette": true
+    },
+    "/Script/GameplayCamerasUncookedOnly.K2Node_SetCameraRigParameter": {
+      "inputs": [],
+      "module": "GameplayCamerasUncookedOnly",
+      "palette": false
+    },
+    "/Script/GameplayCamerasUncookedOnly.K2Node_SetCameraRigParameters": {
+      "inputs": [],
+      "module": "GameplayCamerasUncookedOnly",
+      "palette": false
+    },
+    "/Script/GameplayTagsEditor.GameplayTagsK2Node_LiteralGameplayTag": {
+      "inputs": [],
+      "module": "GameplayTagsEditor",
+      "palette": false
+    },
+    "/Script/GameplayTagsEditor.GameplayTagsK2Node_MultiCompareBase": {
+      "inputs": [],
+      "module": "GameplayTagsEditor",
+      "palette": false
+    },
+    "/Script/GameplayTagsEditor.GameplayTagsK2Node_MultiCompareGameplayTagAssetInterface": {
+      "inputs": [
+        [
+          "Gameplay Tag Asset Interface: interface:/Script/GameplayTags.GameplayTagAssetInterface",
+          "TagCase_0: struct:/Script/GameplayTags.GameplayTagContainer"
+        ]
+      ],
+      "module": "GameplayTagsEditor",
+      "palette": true
+    },
+    "/Script/GameplayTagsEditor.GameplayTagsK2Node_MultiCompareGameplayTagAssetInterfaceSingleTags": {
+      "inputs": [
+        [
+          "Gameplay Tag Asset Interface: interface:/Script/GameplayTags.GameplayTagAssetInterface",
+          "TagCase_0: struct:/Script/GameplayTags.GameplayTag"
+        ]
+      ],
+      "module": "GameplayTagsEditor",
+      "palette": true
+    },
+    "/Script/GameplayTagsEditor.GameplayTagsK2Node_MultiCompareGameplayTagContainer": {
+      "inputs": [
+        [
+          "Gameplay Tag Container: struct:/Script/GameplayTags.GameplayTagContainer",
+          "TagCase_0: struct:/Script/GameplayTags.GameplayTagContainer"
+        ]
+      ],
+      "module": "GameplayTagsEditor",
+      "palette": true
+    },
+    "/Script/GameplayTagsEditor.GameplayTagsK2Node_MultiCompareGameplayTagContainerSingleTags": {
+      "inputs": [
+        [
+          "Gameplay Tag Container: struct:/Script/GameplayTags.GameplayTagContainer",
+          "TagCase_0: struct:/Script/GameplayTags.GameplayTag"
+        ]
+      ],
+      "module": "GameplayTagsEditor",
+      "palette": true
+    },
+    "/Script/GameplayTagsEditor.GameplayTagsK2Node_SwitchGameplayTag": {
+      "inputs": [
+        [
+          "Selection: struct:/Script/GameplayTags.GameplayTag"
+        ]
+      ],
+      "module": "GameplayTagsEditor",
+      "palette": true
+    },
+    "/Script/GameplayTagsEditor.GameplayTagsK2Node_SwitchGameplayTagContainer": {
+      "inputs": [
+        [
+          "Selection: struct:/Script/GameplayTags.GameplayTagContainer"
+        ]
+      ],
+      "module": "GameplayTagsEditor",
+      "palette": true
+    },
+    "/Script/GameplayTasksEditor.K2Node_LatentGameplayTaskCall": {
+      "inputs": [],
+      "module": "GameplayTasksEditor",
+      "palette": true
+    },
+    "/Script/IKRigDeveloper.AnimGraphNode_IKRig": {
+      "inputs": [
+        [
+          "Alpha: real:float",
+          "Source: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "IKRigDeveloper",
+      "palette": true
+    },
+    "/Script/IKRigDeveloper.AnimGraphNode_RetargetPoseFromMesh": {
+      "inputs": [
+        []
+      ],
+      "module": "IKRigDeveloper",
+      "palette": true
+    },
+    "/Script/InputBlueprintNodes.K2Node_EnhancedInputAction": {
+      "inputs": [],
+      "module": "InputBlueprintNodes",
+      "palette": false
+    },
+    "/Script/InputBlueprintNodes.K2Node_EnhancedInputActionEvent": {
+      "inputs": [],
+      "module": "InputBlueprintNodes",
+      "palette": false
+    },
+    "/Script/InputBlueprintNodes.K2Node_GetInputActionValue": {
+      "inputs": [],
+      "module": "InputBlueprintNodes",
+      "palette": false
+    },
+    "/Script/InputBlueprintNodes.K2Node_InputActionValueAccessor": {
+      "inputs": [],
+      "module": "InputBlueprintNodes",
+      "palette": false
+    },
+    "/Script/InputBlueprintNodes.K2Node_InputDebugKey": {
+      "inputs": [
+        []
+      ],
+      "module": "InputBlueprintNodes",
+      "palette": true
+    },
+    "/Script/InputBlueprintNodes.K2Node_InputDebugKeyEvent": {
+      "inputs": [],
+      "module": "InputBlueprintNodes",
+      "palette": false
+    },
+    "/Script/MovieSceneTools.K2Node_GetSequenceBinding": {
+      "inputs": [
+        [
+          "Sequence: object:/Script/MovieScene.MovieSceneSequence"
+        ]
+      ],
+      "module": "MovieSceneTools",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_InAppPurchase2": {
+      "inputs": [
+        [
+          "PlayerController: object:/Script/Engine.PlayerController",
+          "ProductRequest: struct:/Script/OnlineSubsystemUtils.InAppPurchaseProductRequest2"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_InAppPurchaseCheckout": {
+      "inputs": [
+        [
+          "PlayerController: object:/Script/Engine.PlayerController",
+          "ProductRequest: struct:/Script/OnlineSubsystemUtils.InAppPurchaseProductRequest2"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_InAppPurchaseFinalize": {
+      "inputs": [
+        [
+          "InAppPurchaseReceipt: struct:/Script/OnlineSubsystemUtils.InAppPurchaseReceiptInfo2",
+          "PlayerController: object:/Script/Engine.PlayerController"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_InAppPurchaseGetKnownReceipts": {
+      "inputs": [
+        [
+          "PlayerController: object:/Script/Engine.PlayerController"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_InAppPurchaseQuery2": {
+      "inputs": [
+        [
+          "PlayerController: object:/Script/Engine.PlayerController",
+          "ProductIdentifiers: array<string>"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_InAppPurchaseQueryOwned2": {
+      "inputs": [
+        [
+          "PlayerController: object:/Script/Engine.PlayerController"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_InAppPurchaseQueryOwnedProducts": {
+      "inputs": [
+        [
+          "PlayerController: object:/Script/Engine.PlayerController"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_InAppPurchaseRestore2": {
+      "inputs": [
+        [
+          "ConsumableProductFlags: array<struct:/Script/OnlineSubsystemUtils.InAppPurchaseProductRequest2>",
+          "PlayerController: object:/Script/Engine.PlayerController"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_InAppPurchaseRestoreOwnedProducts": {
+      "inputs": [
+        [
+          "PlayerController: object:/Script/Engine.PlayerController"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_InAppPurchaseUnprocessed2": {
+      "inputs": [
+        [
+          "PlayerController: object:/Script/Engine.PlayerController"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_LeaderboardFlush": {
+      "inputs": [
+        [
+          "PlayerController: object:/Script/Engine.PlayerController",
+          "SessionName: name"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/OnlineBlueprintSupport.K2Node_LeaderboardQuery": {
+      "inputs": [
+        [
+          "PlayerController: object:/Script/Engine.PlayerController",
+          "StatName: string"
+        ]
+      ],
+      "module": "OnlineBlueprintSupport",
+      "palette": true
+    },
+    "/Script/PropertyAccessNode.K2Node_PropertyAccess": {
+      "inputs": [
+        []
+      ],
+      "module": "PropertyAccessNode",
+      "palette": true
+    },
+    "/Script/PythonScriptPlugin.K2Node_ExecutePythonScript": {
+      "inputs": [
+        [
+          "PythonScript: string"
+        ]
+      ],
+      "module": "PythonScriptPlugin",
+      "palette": true
+    },
+    "/Script/RigLogicDeveloper.AnimGraphNode_RigLogic": {
+      "inputs": [
+        [
+          "AnimSequence: struct:/Script/Engine.PoseLink"
+        ]
+      ],
+      "module": "RigLogicDeveloper",
+      "palette": true
+    },
+    "/Script/RigVMDeveloper.RigVMEdGraphNode": {
+      "inputs": [],
+      "module": "RigVMDeveloper",
+      "palette": false
+    },
+    "/Script/StateTreeEditorModule.K2Node_MakeStateTreeReference": {
+      "inputs": [
+        [
+          "BA2CE32D97D46A3A524AC510A794C3C: object:/Script/StateTreeModule.StateTree"
+        ]
+      ],
+      "module": "StateTreeEditorModule",
+      "palette": true
+    },
+    "/Script/StateTreeEditorModule.K2Node_StateTreeBlueprintPropertyRef": {
+      "inputs": [
+        [
+          "PropertyRef: struct:/Script/StateTreeModule.StateTreeBlueprintPropertyRef"
+        ]
+      ],
+      "module": "StateTreeEditorModule",
+      "palette": true
+    },
+    "/Script/StateTreeEditorModule.K2Node_StateTreeNodeGetPropertyDescription": {
+      "inputs": [
+        []
+      ],
+      "module": "StateTreeEditorModule",
+      "palette": true
+    },
+    "/Script/UMGEditor.K2Node_CreateDragDropOperation": {
+      "inputs": [
+        [
+          "Class: class:/Script/UMG.DragDropOperation",
+          "DefaultDragVisual: object:/Script/UMG.Widget",
+          "Offset: struct:/Script/CoreUObject.Vector2D",
+          "Payload: object:/Script/CoreUObject.Object",
+          "Pivot: byte:/Script/UMG.EDragPivot",
+          "Tag: string"
+        ]
+      ],
+      "module": "UMGEditor",
+      "palette": true
+    },
+    "/Script/UMGEditor.K2Node_CreateWidget": {
+      "inputs": [
+        [
+          "Class: class:/Script/UMG.UserWidget",
+          "OwningPlayer: object:/Script/Engine.PlayerController"
+        ]
+      ],
+      "module": "UMGEditor",
+      "palette": true
+    },
+    "/Script/UMGEditor.K2Node_PlayAnimation": {
+      "inputs": [
+        [
+          "InAnimation: object:/Script/UMG.WidgetAnimation",
+          "NumLoopsToPlay: int",
+          "PlayMode: byte:/Script/UMG.EUMGSequencePlayMode",
+          "PlaybackSpeed: real:float",
+          "StartAtTime: real:float",
+          "Widget: object:/Script/UMG.UserWidget"
+        ]
+      ],
+      "module": "UMGEditor",
+      "palette": true
+    },
+    "/Script/UMGEditor.K2Node_PlayAnimation2": {
+      "inputs": [
+        [
+          "InAnimation: object:/Script/UMG.WidgetAnimation",
+          "NumLoopsToPlay: int",
+          "PlayMode: byte:/Script/UMG.EUMGSequencePlayMode",
+          "PlaybackSpeed: real:float",
+          "StartAtTime: real:float",
+          "Widget: object:/Script/UMG.UserWidget"
+        ]
+      ],
+      "module": "UMGEditor",
+      "palette": true
+    },
+    "/Script/UMGEditor.K2Node_PlayAnimationTimeRange": {
+      "inputs": [
+        [
+          "EndAtTime: real:float",
+          "InAnimation: object:/Script/UMG.WidgetAnimation",
+          "NumLoopsToPlay: int",
+          "PlayMode: byte:/Script/UMG.EUMGSequencePlayMode",
+          "PlaybackSpeed: real:float",
+          "StartAtTime: real:float",
+          "Widget: object:/Script/UMG.UserWidget"
+        ]
+      ],
+      "module": "UMGEditor",
+      "palette": true
+    },
+    "/Script/UMGEditor.K2Node_PlayAnimationTimeRange2": {
+      "inputs": [
+        [
+          "EndAtTime: real:float",
+          "InAnimation: object:/Script/UMG.WidgetAnimation",
+          "NumLoopsToPlay: int",
+          "PlayMode: byte:/Script/UMG.EUMGSequencePlayMode",
+          "PlaybackSpeed: real:float",
+          "StartAtTime: real:float",
+          "Widget: object:/Script/UMG.UserWidget"
+        ]
+      ],
+      "module": "UMGEditor",
+      "palette": true
+    },
+    "/Script/UMGEditor.K2Node_WidgetAnimationEvent": {
+      "inputs": [],
+      "module": "UMGEditor",
+      "palette": false
+    },
+    "/Script/UnrealEd.EdGraphNode_Comment": {
+      "inputs": [
+        []
+      ],
+      "module": "UnrealEd",
+      "palette": true
+    }
+  }
+}

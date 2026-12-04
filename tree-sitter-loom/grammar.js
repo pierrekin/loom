@@ -36,7 +36,7 @@ module.exports = grammar({
 
   // Whether the braces in `if x { y }`, or in a match's arm, hold a block or a value is only
   // known at their end.
-  conflicts: ($) => [[$.expression_statement, $._braced_expression]],
+  conflicts: ($) => [[$.expression_statement, $._braced_expression], [$.type_identifier, $._expression], [$._type, $._expression], [$._expression, $.field_initializer]],
 
   rules: {
     source_file: ($) =>
@@ -88,7 +88,8 @@ module.exports = grammar({
       seq('fn', field('name', $.identifier), field('parameters', $.parameters), optional(seq('->', field('return_type', $._type)))),
 
     // A value, and what the editor shows for it when that is not its name.
-    enum_value: ($) => seq(field('name', $.identifier), optional(field('label', $.string))),
+    // A value's label is the name the editor shows it by: a string, or a localized text.
+    enum_value: ($) => seq(field('name', $.identifier), optional(field('label', choice($.string, $.call)))),
 
     header: ($) =>
       seq(optional('editor'), 'blueprint', field('name', $.identifier), ':', field('parent', $._type), 'at', field('path', $.path), $._newline),
@@ -102,10 +103,13 @@ module.exports = grammar({
           $.dispatcher_declaration,
           $.component_declaration,
           $.default_declaration,
+          $.setting_declaration,
+          $.canvas_declaration,
           $.function_declaration,
           $.custom_event_declaration,
           $.category_declaration,
           $.widget_declaration,
+          $.animation_declaration,
           $.event_handler,
         ),
         $._newline,
@@ -119,13 +123,14 @@ module.exports = grammar({
 
     // A private variable is read and set only by this Blueprint, and is never editable.
     variable_declaration: ($) =>
-      seq(optional(choice('editable', field('access', 'private'))), 'var', field('name', $.identifier), ':', field('type', $._type), optional(seq('=', field('value', $._expression)))),
+      seq(optional(choice(seq(optional('editable'), 'spawn'), 'editable', field('access', 'private'))), optional('readonly'), optional('transient'), 'var', field('name', $.identifier), ':', field('type', $._type), optional(seq('=', field('value', $._expression)))),
 
     function_declaration: ($) =>
       seq(
-        // Who may call it, then whether it is pure, in that order.
+        // Who may call it, then whether it is pure, then whether it is const, in that order.
         optional(field('access', choice('private', 'protected'))),
         optional(seq('pure', optional('mut'))),
+        optional('const'),
         'fn',
         field('name', $.identifier),
         field('parameters', $.parameters),
@@ -139,6 +144,7 @@ module.exports = grammar({
 
     dispatcher_declaration: ($) => seq('dispatcher', field('name', $.identifier), field('parameters', $.parameters)),
 
+    // `in Parent` hangs it under another of the Blueprint's scene components.
     component_declaration: ($) =>
       seq(
         'component',
@@ -146,6 +152,7 @@ module.exports = grammar({
         ':',
         field('class', $._type),
         optional($.field_initializers),
+        optional(seq('in', field('parent', $.identifier))),
       ),
 
     category_declaration: ($) => seq('category', field('name', $.string)),
@@ -159,6 +166,12 @@ module.exports = grammar({
         '=',
         field('value', $._expression),
       ),
+
+    // A property of the Blueprint asset itself, as the Class Settings panel sets it.
+    setting_declaration: ($) => seq('setting', field('name', $.identifier), '=', field('value', $._expression)),
+
+    // A widget Blueprint's root canvas, made with no widget placed on it.
+    canvas_declaration: (_) => 'canvas',
 
     // Placed on the root canvas with `at x y size w h`, or without, the tree's root. `slot(...)`
     // sets the fields of the slot its parent holds it in, and its block holds its children.
@@ -180,6 +193,7 @@ module.exports = grammar({
           ),
         ),
         optional(seq('slot', field('slot', $.field_initializers))),
+        optional(seq('bind', field('bind', $.field_initializers))),
         optional(field('children', $.widget_block)),
       ),
 
@@ -188,9 +202,51 @@ module.exports = grammar({
       seq(
         '{',
         repeat($._newline),
-        optional(seq($.widget_declaration, repeat(seq(repeat1($._newline), $.widget_declaration)), repeat($._newline))),
+        optional(seq($._widget_child, repeat(seq(repeat1($._newline), $._widget_child)), repeat($._newline))),
         '}',
       ),
+
+    _widget_child: ($) => choice($.widget_declaration, $.named_slot),
+
+    // `slot Name { widget ... }`: the one widget in a user widget's named slot.
+    named_slot: ($) =>
+      seq(
+        'slot',
+        field('name', $.identifier),
+        '{',
+        repeat($._newline),
+        field('content', $.widget_declaration),
+        repeat($._newline),
+        '}',
+      ),
+
+    // A widget Blueprint's animation: its movie scene's fields, and a track for each property of a
+    // widget it animates, each with its sections.
+    animation_declaration: ($) =>
+      seq(
+        'animation',
+        field('name', $.identifier),
+        optional($.field_initializers),
+        '{',
+        repeat($._newline),
+        optional(seq($.animation_track, repeat(seq(repeat1($._newline), $.animation_track)), repeat($._newline))),
+        '}',
+      ),
+
+    animation_track: ($) =>
+      seq(
+        'track',
+        field('widget', $.identifier),
+        ':',
+        field('class', $._type),
+        optional($.field_initializers),
+        '{',
+        repeat($._newline),
+        optional(seq($.animation_section, repeat(seq(repeat1($._newline), $.animation_section)), repeat($._newline))),
+        '}',
+      ),
+
+    animation_section: ($) => seq('section', field('class', $._type), optional($.field_initializers)),
 
     // `(field: value, ...)`, which may span lines.
     field_initializers: ($) =>
@@ -208,11 +264,15 @@ module.exports = grammar({
         ')',
       ),
 
+    // `on Node(property: value, ...).Output` handles an exec output of a node that is an event of
+    // its own, such as Input Key.
     event_handler: ($) =>
       seq(
         'on',
-        optional(seq(field('component', $.identifier), '.')),
-        field('event', $.identifier),
+        choice(
+          seq(optional(seq(field('component', $.identifier), '.')), field('event', $.identifier)),
+          seq(field('event', $.identifier), field('properties', $.field_initializers), '.', field('output', $.identifier)),
+        ),
         optional(field('parameters', $.parameters)),
         optional(seq('->', field('return_type', $._type))),
         field('body', $.block),
@@ -228,7 +288,7 @@ module.exports = grammar({
         optional('out'),
         field('name', choice($.identifier, alias('out', $.identifier))),
         ':',
-        optional('ref'),
+        optional(choice(seq('const', 'ref'), 'ref')),
         field('type', $._type),
         optional(seq('=', field('default', $._expression))),
       ),
@@ -273,8 +333,13 @@ module.exports = grammar({
         $.expression_statement,
       ),
 
+    // `let name: Type` with no value declares the local and sets nothing.
     let_statement: ($) =>
-      seq('let', field('name', $.identifier), optional(seq(':', field('type', $._type))), '=', field('value', $._expression)),
+      seq(
+        'let',
+        field('name', $.identifier),
+        choice(seq(optional(seq(':', field('type', $._type))), '=', field('value', $._expression)), seq(':', field('type', $._type))),
+      ),
 
     while_statement: ($) => seq('while', field('condition', $._expression), field('body', $.block)),
 
@@ -425,7 +490,9 @@ module.exports = grammar({
         ')',
       ),
 
-    field_initializer: ($) => seq(field('name', $.identifier), ':', field('value', $._expression)),
+    // A component's field may be a path into the object a field holds, `Held.Field`.
+    field_initializer: ($) =>
+      seq(field('name', $.identifier), repeat(seq('.', field('field', $.identifier))), ':', field('value', $._expression)),
 
     member_expression: ($) =>
       prec(PREC.postfix, seq(field('object', $._expression), '.', field('member', $.identifier))),

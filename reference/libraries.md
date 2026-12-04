@@ -1,6 +1,6 @@
 ---
 title: Function libraries
-description: Blueprints of functions that any Blueprint can call.
+description: Blueprints of functions any Blueprint can call.
 sidebar:
   order: 9
 ---

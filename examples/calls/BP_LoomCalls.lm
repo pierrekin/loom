@@ -40,3 +40,17 @@ fn Run(n: int) {
 fn Where() -> string {
     return string(GameplayStatics.GetObjectClass(self))
 }
+
+// Get Class of an actor is a class of Actor, since the node takes its output's class from the
+// object it is given, so it is found in an array of classes of Actor with no cast.
+fn KindIndex() -> int {
+    let kinds: array<class<Actor>> = [Actor]
+    let me: Actor = self
+    kinds.Add(GameplayStatics.GetObjectClass(me))
+    return kinds.Find(GameplayStatics.GetObjectClass(me))
+}
+
+// One of the engine's subsystems, which it always has.
+fn HasSubsystem() -> bool {
+    return subsystem(DataDrivenCVarEngineSubsystem) != none
+}

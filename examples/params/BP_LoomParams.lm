@@ -25,3 +25,12 @@ fn Library() -> float {
 fn LibraryGiven() -> float {
     return BPL_LoomHits.Hit(3, 1, 0.0)
 }
+
+// A const ref is passed by reference but never changed, so a call may pass it any value.
+fn Shout(name: const ref string) -> string {
+    return name + "!"
+}
+
+fn Shouted() -> string {
+    return Shout("door")
+}

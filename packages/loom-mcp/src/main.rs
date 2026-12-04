@@ -14,7 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 #[derive(Parser)]
-#[command(about = "Loom's MCP server, which an agent runs. Run from a terminal, it says how to add it to one.")]
+#[command(version, about = "Loom's MCP server, which an agent runs. Run from a terminal, it says how to add it to one.")]
 struct Cli {
     /// The project, or a folder in it. The current folder by default.
     #[arg(long, value_name = "DIR", default_value = ".")]
@@ -86,12 +86,22 @@ impl Loom {
 #[tool_handler(name = "loom")]
 impl ServerHandler for Loom {}
 
+/// The command one agent is given to add this server.
+#[derive(Serialize)]
+struct Command {
+    /// The agent, as its makers write its name.
+    agent: String,
+    command: String,
+}
+
 /// How to add this server to an agent, for one project.
 #[derive(Serialize)]
 struct Setup {
-    /// The command that adds it to Claude Code.
-    claude: String,
-    /// All of it, as text.
+    /// The agents that take a command, each with its own.
+    commands: Vec<Command>,
+    /// The server's entry in an agent's MCP config, which the rest read.
+    config: String,
+    /// All of it, as text, for a terminal.
     text: String,
 }
 
@@ -114,16 +124,24 @@ fn setup(from: &Path) -> Result<Setup> {
     let project = Project::find(from)
         .context("to say how to add it, loom-mcp needs the project: run it from the project's folder, or with --project")?;
     let (exe, project) = (plain(&own_path()?), plain(&project.root));
-    let claude = format!(r#"claude mcp add loom -- "{exe}" --project "{project}""#);
-    let config = serde_json::json!({ "mcpServers": { "loom": { "command": exe, "args": ["--project", project] } } });
+    // Claude Code and Codex take the server's own arguments after `--`; Gemini takes them as they
+    // come, since its command is the first thing after the name.
+    let commands = vec![
+        Command { agent: "Claude Code".into(), command: format!(r#"claude mcp add loom -- "{exe}" --project "{project}""#) },
+        Command { agent: "Codex".into(), command: format!(r#"codex mcp add loom -- "{exe}" --project "{project}""#) },
+        Command { agent: "Gemini CLI".into(), command: format!(r#"gemini mcp add loom "{exe}" --project "{project}""#) },
+    ];
+    let config = serde_json::to_string_pretty(
+        &serde_json::json!({ "mcpServers": { "loom": { "command": exe, "args": ["--project", project] } } }),
+    )?;
+    let indented: String = config.lines().map(|l| format!("    {l}\n")).collect();
+    let each: String = commands.iter().map(|c| format!("{}:\n\n    {}\n\n", c.agent, c.command)).collect();
     let text = format!(
-        "loom-mcp is Loom's MCP server. An agent runs it to read the Loom reference, look up the\n\
-         project's types and check its sources.\n\n\
-         To add it to Claude Code, run this:\n\n    {claude}\n\n\
-         For another agent, add it to the agent's MCP config:\n\n{}\n",
-        serde_json::to_string_pretty(&config)?.lines().map(|l| format!("    {l}\n")).collect::<String>()
+        "Add the Loom MCP to your agent, scoped to this project.\n\n\
+         {each}\
+         Other agents:\n\n{indented}"
     );
-    Ok(Setup { claude, text })
+    Ok(Setup { commands, config, text })
 }
 
 fn main() -> Result<()> {

@@ -1,5 +1,5 @@
 {
-  "version": 0,
+  "version": 1,
   "ops": [
     {"op":"blueprint","path":"/Game/Loom/Examples/timed/BPI_LoomTimed","parent":"/Script/CoreUObject.Interface","source":"examples/timed/BPI_LoomTimed.lm"},
     {"op":"function","name":"Delay","params":[{"name":"seconds","type":"float"},{"name":"done","type":"delegate:/Script/Engine.TimerDynamicDelegate__DelegateSignature"}],"description":"Calls done after this many seconds."},

@@ -1,0 +1,7 @@
+{
+  "blueprint": "/Game/Loom/Examples/rows/BP_LoomRows",
+  "cases": [
+    {"name": "a row found, as a value, and the row set", "call": "Look", "args": {"key": "Second"}, "expect": {"Found": "true", "Comment": "two"}},
+    {"name": "a row not found, as a value, and the row left as it was", "call": "Look", "args": {"key": "Nowhere"}, "expect": {"Found": "false", "Comment": "two"}}
+  ]
+}

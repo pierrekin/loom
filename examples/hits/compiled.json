@@ -1,5 +1,5 @@
 {
-  "version": 0,
+  "version": 1,
   "ops": [
     {"op":"blueprint","path":"/Game/Loom/Examples/hits/BPL_LoomHits","parent":"/Script/Engine.BlueprintFunctionLibrary","source":"examples/hits/BPL_LoomHits.lm"},
     {"op":"function","name":"Hit","params":[{"name":"amount","type":"int"},{"name":"times","type":"int","default":"2"},{"name":"bonus","type":"float","default":"0.5"}],"returns":[{"name":"ReturnValue","type":"float"}],"description":"A function whose last parameters have defaults, for another Blueprint to call."},

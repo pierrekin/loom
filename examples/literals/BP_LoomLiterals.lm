@@ -10,6 +10,10 @@ var Key: name = "none"
 var Same: bool = false
 var Made: bool = false
 var Seen: string = ""
+var Group: ETickingGroup = ETickingGroup.TG_PostPhysics
+var Others: array<Actor> = [none]
+var Pawns: array<Controller>
+var Mapping: LODMappingData
 
 fn Sum(values: array<float>) -> float {
     let total = 0.0
@@ -56,4 +60,31 @@ fn Fields() {
 
 fn Construct() {
     Made = construct(HorizontalBox, self) != none
+}
+
+// Text written out and formatted, and an enum shown by its display name and written by its name.
+fn Texts() {
+    let label: text = "Hi"
+    Seen = string(format("{Label}: {N} {Group} ({Name})", Label: label, N: 3, Group: text(Group), Name: string(Group)))
+}
+
+// A number shown to a player, grouped as the player's culture writes it, which a string isn't.
+fn Grouped() {
+    Same = string(text(1234567)) == string(1234567)
+}
+
+fn Measure(actors: array<Actor>) -> int {
+    return actors.Length()
+}
+
+fn Grow(items: ref array<int>) {
+    items.Add(7)
+}
+
+// An array of a subclass where one of its base is taken, and a struct's field passed by reference.
+fn Passed() {
+    Pawns.Clear()
+    Total = float(Measure(Pawns) + Measure(Others))
+    Grow(Mapping.Mapping)
+    Total = Total + float(Mapping.Mapping.Length())
 }

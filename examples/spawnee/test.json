@@ -1,0 +1,7 @@
+{
+  "blueprint": "/Game/Loom/Examples/spawnee/BP_LoomSpawnee",
+  "world": true,
+  "cases": [
+    {"name": "another of its own class spawned with a property the class exposes on spawn", "call": "Again", "expect": {"Seen": "4.000000"}}
+  ]
+}

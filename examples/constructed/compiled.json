@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "ops": [
+    {"op":"blueprint","path":"/Game/Loom/Examples/constructed/BP_LoomConstructed","parent":"/Script/Engine.Actor","source":"examples/constructed/BP_LoomConstructed.lm"},
+    {"op":"variable","name":"Built","type":"int","default":"0"},
+    {"op":"function","name":"UserConstructionScript","overrides":"/Script/Engine.Actor"},
+    {"op":"function","name":"Total","returns":[{"name":"ReturnValue","type":"int"}]},
+    {"op":"node","graph":"UserConstructionScript","id":"UserConstructionScript/entry","kind":"entry"},
+    {"op":"node","graph":"UserConstructionScript","id":"UserConstructionScript/get1","kind":"get","var":"Built","scope":"self"},
+    {"op":"node","graph":"UserConstructionScript","id":"UserConstructionScript/pure2","kind":"call","function":"/Script/Engine.KismetMathLibrary:Add_IntInt"},
+    {"op":"link","from":"UserConstructionScript/get1.Built","to":"UserConstructionScript/pure2.A"},
+    {"op":"default","pin":"UserConstructionScript/pure2.B","value":"1"},
+    {"op":"node","graph":"UserConstructionScript","id":"UserConstructionScript/set3","kind":"set","var":"Built","scope":"self"},
+    {"op":"link","from":"UserConstructionScript/entry.then","to":"UserConstructionScript/set3.execute"},
+    {"op":"link","from":"UserConstructionScript/pure2.ReturnValue","to":"UserConstructionScript/set3.Built"},
+    {"op":"node","graph":"Total","id":"Total/entry","kind":"entry"},
+    {"op":"node","graph":"Total","id":"Total/get1","kind":"get","var":"Built","scope":"self"},
+    {"op":"node","graph":"Total","id":"Total/return2","kind":"result"},
+    {"op":"link","from":"Total/entry.then","to":"Total/return2.execute"},
+    {"op":"link","from":"Total/get1.Built","to":"Total/return2.ReturnValue"},
+    {"op":"compile"},
+    {"op":"save"}
+  ]
+}

@@ -1,0 +1,16 @@
+blueprint BP_LoomAsker : Actor at /Game/Loom/Examples/asker/BP_LoomAsker
+
+// BP_LoomAnswerer uses this class too, so the two are built together, and each calls an event
+// the other declares.
+var Got: int = 0
+
+event Answered(value: int) {
+    Got = value
+}
+
+// An answerer, asked to answer, which it does by calling Answered.
+fn Ask() {
+    let answerer = spawn(BP_LoomAnswerer, Transform(Location: Vector(X: 0.0, Y: 0.0, Z: 0.0), Rotation: Rotator(Pitch: 0.0, Yaw: 0.0, Roll: 0.0)))
+    answerer.Answer(self, 7)
+    answerer.K2_DestroyActor()
+}

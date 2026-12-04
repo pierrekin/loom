@@ -1,6 +1,6 @@
 ---
 title: Statements
-description: What a function's body is made of.
+description: The parts a function body is made of.
 sidebar:
   order: 4
 ---
@@ -17,6 +17,20 @@ fn F() {
     let count = 3
     let target: Actor = none
     let names: array<string> = []
+}
+```
+
+`let name: Type` declares a local and sets it to nothing, as a local added in the My Blueprint
+panel is. A function's locals hold their zero each time it is called, so in a function the local
+starts at its zero. In a loop it keeps what the pass before left in it.
+
+```loom
+fn Spot(far: bool) -> Vector {
+    let at: Vector
+    if far {
+        at = Vector(X: 100.0)
+    }
+    return at
 }
 ```
 

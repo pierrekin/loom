@@ -1,0 +1,5 @@
+blueprint BP_LoomHeld : Actor at /Game/Loom/Examples/held/BP_LoomHeld
+
+// The dynamic mesh component makes the mesh its MeshObject holds, and the build sets a field of
+// that mesh where it lies, as expanding MeshObject in the Details panel does.
+component Mesh: DynamicMeshComponent(MeshObject.bEnableMeshGenerator: true)

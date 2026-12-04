@@ -10,16 +10,26 @@
   "use"
   "implements"
   "editable"
+  "spawn"
+  "readonly"
+  "readonly"
+  "transient"
   "var"
   "dispatcher"
   "component"
   "default"
+  "setting"
   "fn"
   "event"
   "category"
   "widget"
+  "animation"
+  "track"
+  "section"
   "size"
   "slot"
+  "bind"
+  "bind"
   "on"
   "ref"
   "out"
@@ -27,7 +37,11 @@
   "protected"
   "pure"
   "mut"
+  "const"
 ] @keyword
+
+; A bare `canvas` item is the word alone.
+(canvas_declaration) @keyword
 
 [
   "let"
@@ -122,6 +136,9 @@
 (event_handler
   component: (identifier) @property)
 
+(event_handler
+  output: (identifier) @property)
+
 (category_declaration
   name: (string) @label)
 
@@ -142,6 +159,9 @@
 
 (field_initializer
   name: (identifier) @property)
+
+(field_initializer
+  field: (identifier) @property)
 
 (member_expression
   member: (identifier) @property)
@@ -210,3 +230,9 @@
   "."
   ":"
 ] @punctuation.delimiter
+
+(animation_declaration
+  name: (identifier) @property)
+
+(animation_track
+  widget: (identifier) @property)

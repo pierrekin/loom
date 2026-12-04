@@ -1,0 +1,12 @@
+blueprint BP_LoomRows : Actor at /Game/Loom/Examples/rows/BP_LoomRows
+
+var Table: DataTable = /Game/Loom/Tables/DT_LoomRows.DT_LoomRows
+var Row: GameplayTagTableRow
+var Found: bool = false
+var Comment: string = ""
+
+// Whether a row is found, as a value, with the row set where it is.
+fn Look(key: name) {
+    Found = get_row(Table, key, Row)
+    Comment = Row.DevComment
+}

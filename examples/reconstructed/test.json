@@ -1,0 +1,7 @@
+{
+  "blueprint": "/Game/Loom/Examples/reconstructed/BP_LoomReconstructed",
+  "world": true,
+  "cases": [
+    {"name": "the parent's construction script runs once, then this one's", "call": "Total", "expect": {"return": "11"}}
+  ]
+}

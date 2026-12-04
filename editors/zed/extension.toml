@@ -1,18 +1,16 @@
 id = "loom"
 name = "Loom"
-version = "0.1.0"
+version = "0.2.0"
 schema_version = 1
 authors = ["Pierre Hugo"]
 description = "Loom language support"
 repository = "https://github.com/pierrekin/loom"
 
 # The grammar is tree-sitter-loom in this repository, at a commit that holds it. Zed clones the
-# repository at that commit and builds the grammar itself. The local checkout is used while the
-# extension is installed as a dev extension; raise rev after committing a change to the grammar.
-# loom's public repository names itself here instead, at the commit before the one holding this.
+# repository at that commit and builds the grammar itself.
 [grammars.loom]
 repository = "https://github.com/pierrekin/loom"
-rev = "892310e4814531558eb5cf554c940e9d4f92457c"
+rev = "8410122b7ca767afe756a89a0fe625486efc5597"
 path = "tree-sitter-loom"
 
 # `loom lsp`, from the plugin in the project's Plugins, so that it is always the compiler the

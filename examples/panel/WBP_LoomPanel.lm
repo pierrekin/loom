@@ -1,0 +1,13 @@
+blueprint WBP_LoomPanel : UserWidget at /Game/Loom/Examples/panel/WBP_LoomPanel
+
+var Ink: LinearColor = "#ffcc00"
+
+// Callable where the widget is only read, such as from OnPaint.
+const fn Doubled(n: int) -> int {
+    return n * 2
+}
+
+// Drawn over the widget each frame: OnPaint passes the drawing by reference, and is const.
+on OnPaint(context: ref PaintContext) {
+    WidgetBlueprintLibrary.DrawLine(context, Vector2D(X: 0, Y: 0), Vector2D(X: 100, Y: 0), Ink, true, float(Doubled(1)))
+}

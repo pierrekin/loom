@@ -10,7 +10,7 @@ Support for [Loom](https://loom.pierrekin.me), a language that compiles to Unrea
 
 ## Requirements
 
-- An Unreal project with the LoomEditor plugin in its `Plugins` folder. The extension runs the
+- An Unreal project with the Loom plugin in its `Plugins` folder. The extension runs the
   `loom` the plugin carries, so it always matches the compiler the project builds with.
 - The project built once in Unreal, which saves the types Loom checks sources against.
 - A trusted workspace. The language server is a program in the project, so it does not run in

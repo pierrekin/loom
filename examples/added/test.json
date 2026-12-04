@@ -1,0 +1,8 @@
+{
+  "blueprint": "/Game/Loom/Examples/added/BP_LoomAdded",
+  "world": true,
+  "cases": [
+    {"name": "a component added with its template's fields, where the transform puts it", "call": "Add", "expect": {"Tag": "grown", "Height": "10.000000"}},
+    {"name": "two added, each from its own template, attached by hand", "call": "AddTwice", "expect": {"Count": "21"}}
+  ]
+}

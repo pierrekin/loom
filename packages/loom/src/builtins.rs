@@ -18,6 +18,7 @@ pub const SET: &str = "/Script/Engine.BlueprintSetLibrary";
 pub const SYSTEM: &str = "/Script/Engine.KismetSystemLibrary";
 pub const STRING: &str = "/Script/Engine.KismetStringLibrary";
 pub const TEXT: &str = "/Script/Engine.KismetTextLibrary";
+pub const NODE_HELPER: &str = "/Script/Engine.KismetNodeHelperLibrary";
 
 /// The kind of a value, as these tables tell types apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +54,10 @@ impl Kind {
             Ty::Enum(_) => Kind::Enum,
             Ty::SoftObject(_) => Kind::SoftObject,
             Ty::SoftClass(_) => Kind::SoftClass,
-            Ty::Struct(_) | Ty::Array(_) | Ty::Set(_) | Ty::Map(..) | Ty::Interface(_) | Ty::Delegate(_) | Ty::Null | Ty::Record(_) => return None,
+            // A width only C++ declares has no conversions, as only literals set one.
+            Ty::Sized(_) | Ty::Struct(_) | Ty::Array(_) | Ty::Set(_) | Ty::Map(..) | Ty::Interface(_) | Ty::Delegate(_) | Ty::Null | Ty::Record(_) | Ty::AssetFields(_) => {
+                return None
+            }
         })
     }
 
@@ -122,6 +126,11 @@ pub const PLAIN_TYPES: &[PlainType] = &[
     PlainType { name: "int", kind: Kind::Int, doc: "A 32-bit whole number." },
     PlainType { name: "int64", kind: Kind::Int64, doc: "A 64-bit whole number." },
     PlainType { name: "float", kind: Kind::Float, doc: "A number with a fraction, held as a double, as Blueprint floats are." },
+    PlainType {
+        name: "float32",
+        kind: Kind::Float,
+        doc: "A number with a fraction, held as a 32-bit float, as many of the engine's are. It is a `float` in every expression; only the variable, parameter or return value declared `float32` is held in 32 bits.",
+    },
     PlainType { name: "string", kind: Kind::Str, doc: "Text to work with." },
     PlainType { name: "name", kind: Kind::Name, doc: "An identifier, such as a tag, compared quickly." },
     PlainType { name: "text", kind: Kind::Text, doc: "Text to show a player." },
@@ -138,11 +147,21 @@ pub struct Step {
     pub function: &'static str,
     pub param: &'static str,
     pub internal: bool,
+    /// A parameter given the enum the value is of, for a step that reads it.
+    pub of_enum: Option<&'static str>,
 }
 
 const fn step(class: &'static str, function: &'static str, param: &'static str) -> Step {
-    Step { class, function, param, internal: false }
+    Step { class, function, param, internal: false, of_enum: None }
 }
+
+/// An enum value's name as Unreal holds it, such as `E_Tool::Saw`, as the editor's Get
+/// Enumerator Name node gives it.
+const ENUMERATOR_NAME: Step = Step { class: NODE_HELPER, function: "GetEnumeratorName", param: "EnumeratorValue", internal: true, of_enum: Some("Enum") };
+
+/// An enum value's label, such as `Hand Saw`, as the editor's Enum to String node gives it.
+const ENUMERATOR_DISPLAY_NAME: Step =
+    Step { class: NODE_HELPER, function: "GetEnumeratorUserFriendlyName", param: "EnumeratorValue", internal: true, of_enum: Some("Enum") };
 
 /// `to(value)`, for a value of kind `from`: the calls it makes, in order. None is the value itself.
 pub struct Conversion {
@@ -163,6 +182,11 @@ pub const CONVERSIONS: &[Conversion] = &[
     Conversion { to: "int", from: Kind::Str, steps: &[step(STRING, "Conv_StringToInt", "InString")] },
     Conversion { to: "string", from: Kind::Str, steps: &[] },
     Conversion { to: "string", from: Kind::Int, steps: &[step(STRING, "Conv_IntToString", "InInt")] },
+    Conversion { to: "string", from: Kind::Int64, steps: &[step(STRING, "Conv_Int64ToString", "InInt")] },
+    Conversion { to: "string", from: Kind::Byte, steps: &[step(STRING, "Conv_ByteToString", "InByte")] },
+    // A string is for working with, as Unreal's FString is, so an enum's value is its name. Its
+    // label is text, which is for showing a player.
+    Conversion { to: "string", from: Kind::Enum, steps: &[ENUMERATOR_NAME, step(STRING, "Conv_NameToString", "InName")] },
     Conversion { to: "string", from: Kind::Float, steps: &[step(STRING, "Conv_DoubleToString", "InDouble")] },
     Conversion { to: "string", from: Kind::Bool, steps: &[step(STRING, "Conv_BoolToString", "InBool")] },
     Conversion { to: "string", from: Kind::Name, steps: &[step(STRING, "Conv_NameToString", "InName")] },
@@ -183,15 +207,50 @@ pub const CONVERSIONS: &[Conversion] = &[
         to: "string",
         from: Kind::Class,
         steps: &[
-            Step { class: SYSTEM, function: "Conv_ClassToSoftClassReference", param: "Class", internal: true },
+            Step { class: SYSTEM, function: "Conv_ClassToSoftClassReference", param: "Class", internal: true, of_enum: None },
             step(SYSTEM, "Conv_SoftClassReferenceToString", "SoftClassReference"),
         ],
     },
     Conversion { to: "name", from: Kind::Name, steps: &[] },
     Conversion { to: "name", from: Kind::Str, steps: &[step(STRING, "Conv_StringToName", "InString")] },
+    Conversion { to: "name", from: Kind::Enum, steps: &[ENUMERATOR_NAME] },
+    // Text is for showing a player, as Unreal's FText is, so an enum's value is its label.
     Conversion { to: "text", from: Kind::Text, steps: &[] },
     Conversion { to: "text", from: Kind::Str, steps: &[step(TEXT, "Conv_StringToText", "InString")] },
+    Conversion { to: "text", from: Kind::Int, steps: &[step(TEXT, "Conv_IntToText", "Value")] },
+    Conversion { to: "text", from: Kind::Int64, steps: &[step(TEXT, "Conv_Int64ToText", "Value")] },
+    Conversion { to: "text", from: Kind::Float, steps: &[step(TEXT, "Conv_DoubleToText", "Value")] },
+    Conversion { to: "text", from: Kind::Byte, steps: &[step(TEXT, "Conv_ByteToText", "Value")] },
+    Conversion { to: "text", from: Kind::Bool, steps: &[step(TEXT, "Conv_BoolToText", "InBool")] },
+    Conversion { to: "text", from: Kind::Name, steps: &[step(TEXT, "Conv_NameToText", "InName")] },
+    Conversion { to: "text", from: Kind::Object, steps: &[step(TEXT, "Conv_ObjectToText", "InObj")] },
+    Conversion { to: "text", from: Kind::Enum, steps: &[ENUMERATOR_DISPLAY_NAME, step(TEXT, "Conv_StringToText", "InString")] },
 ];
+
+/// The names a `format` pattern has a `{name}` for, each once, in the order they first appear,
+/// as the engine reads them: a backtick writes the brace or backtick after it.
+pub fn format_parameters(pattern: &str) -> Vec<String> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut names: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '`' if matches!(chars.get(i + 1), Some('{' | '}' | '`' | '|')) => i += 2,
+            '{' => match chars[i + 1..].iter().position(|&c| c == '}') {
+                Some(len) => {
+                    let name: String = chars[i + 1..i + 1 + len].iter().collect();
+                    if !name.is_empty() && !names.contains(&name) {
+                        names.push(name);
+                    }
+                    i += len + 2;
+                }
+                None => i += 1,
+            },
+            _ => i += 1,
+        }
+    }
+    names
+}
 
 pub fn conversion(to: &str, from: &Ty) -> Option<&'static Conversion> {
     let from = Kind::of(from)?;
@@ -239,35 +298,102 @@ pub const FUNCTIONS: &[Function] = &[
         example: "fn F() -> text {\n    return text(Title)\n}",
     },
     Function {
+        name: "nsloctext",
+        signature: "nsloctext(namespace, key, source) -> text",
+        doc: "A localized `text`: its source string, and the namespace and key a translation finds it by, \
+              as Unreal's `NSLOCTEXT` gives one and as the editor's localization options on a text \
+              set. A string written where a `text` goes is a text no language translates. Each part \
+              is written out.",
+        example: "var Greeting: text = nsloctext(\"Menu\", \"Greeting\", \"Hello\")",
+    },
+    Function {
+        name: "loctable",
+        signature: "loctable(table, key) -> text",
+        doc: "The `text` of a string table's entry, by the table's id and the entry's key, as Unreal's \
+              `LOCTABLE` gives one. Each part is written out.",
+        example: "var Heading: text = loctable(\"/Game/UI/ST_Menu.ST_Menu\", \"Heading\")",
+    },
+    Function {
         name: "cast",
-        signature: "cast(value, Class or Interface) -> Class or Interface",
+        signature: "cast(value, class) -> the value as class",
         doc: "The object if it is of the class, and `none` otherwise. With a `class<T>`, the class if it \
-              is the class or a subclass of it, and `none` otherwise.\n\n\
+              is the class or a subclass of it, and `none` otherwise. The class may be an interface.\n\n\
               With an interface, the object as that interface, or `none` if it doesn't implement it. \
               Call the interface's functions on the result, as \
               [Calls through an interface](/reference/expressions/#calls-through-an-interface) shows.",
         example: "fn F(thing: Object) -> Actor {\n    return cast(thing, Actor)\n}",
     },
     Function {
-        name: "implements",
-        signature: "implements(value, Interface) -> bool",
-        doc: "Whether the object implements the interface, itself or through its parents. `false` for \
-              `none`.",
-        example: "fn F() -> bool {\n    return implements(Target, MovieSceneEasingFunction)\n}",
+        name: "create_widget",
+        signature: "create_widget(class, [owning_player], name: value...) -> a widget of class",
+        doc: "A new widget of a widget Blueprint's class, owned by `owning_player`, a \
+              `PlayerController`, which may be left out for a widget no player owns. A property the \
+              class exposes on spawn is given by name after these, as `Name: value`, on the pin the \
+              Create Widget node has for it.",
+        example: "blueprint WBP_Panel : UserWidget at /Game/UI/WBP_Panel\n\nfn Another(player: PlayerController) {\n    \
+                  let panel = create_widget(WBP_Panel)\n    panel.AddToViewport(0)\n    \
+                  let owned = create_widget(WBP_Panel, player)\n    owned.AddToViewport(1)\n}",
     },
     Function {
-        name: "create_widget",
-        signature: "create_widget(Class) -> Class",
-        doc: "A new widget of a widget Blueprint's class.",
-        example: "blueprint WBP_Panel : UserWidget at /Game/UI/WBP_Panel\n\nfn Another() {\n    \
-                  let panel = create_widget(WBP_Panel)\n    panel.AddToViewport(0)\n}",
+        name: "create_drag_drop",
+        signature: "create_drag_drop(class, name: value...) -> an operation of class",
+        doc: "A new drag and drop operation of a `DragDropOperation` class, as the Create Drag Drop \
+              Operation node makes one. Each property the class exposes on spawn, such as the \
+              operation's own `DefaultDragVisual`, `Payload`, `Pivot`, `Offset` and `Tag`, is given \
+              by name, as `Name: value`, on the pin the node has for it.",
+        example: "fn Lift(shown: Widget) -> DragDropOperation {\n    \
+                  return create_drag_drop(DragDropOperation, DefaultDragVisual: shown, Tag: \"held\")\n}",
+    },
+    Function {
+        name: "add_component",
+        signature: "[actor.]add_component(template, transform, [manual_attachment]) -> a component of template's class",
+        doc: "A new component of the template's class on this actor, or on another as \
+              `actor.add_component(...)`, at the transform, relative to the actor. The template is the \
+              class, or the class with the fields it sets, as a `component` writes them, and this \
+              Blueprint holds it either way. The component is attached to the actor's root unless \
+              `manual_attachment`, the Add Component node's Manual Attachment, is `true`.",
+        example: "fn Grow() {\n    \
+                  let added = add_component(SceneComponent(ComponentTags: [\"grown\"]), Transform(Location: Vector(X: 0.0, Y: 0.0, Z: 10.0), Rotation: Rotator(Pitch: 0.0, Yaw: 0.0, Roll: 0.0)))\n    \
+                  added.SetVisibility(false, false)\n}",
+    },
+    Function {
+        name: "format",
+        signature: "format(pattern, name: value...) -> text",
+        doc: "The pattern as `text`, with each `{name}` in it replaced by the value given as `name: value`, \
+              as the Format Text node has a pin for each name. Each name in the pattern takes one value, \
+              however often it appears, and in any order. The pattern must be written out, since the \
+              node's pins come from it. A value is an `int`, `int64`, `float`, `text`, `string`, `name`, \
+              `bool`, byte or object. A backtick before a brace, `` `{ ``, writes the brace.",
+        example: "var Score: int\nvar Best: int\n\nfn Tally() -> text {\n    \
+                  return format(\"{Score} of {Best}\", Score: Score, Best: Best)\n}",
+    },
+    Function {
+        name: "get_row",
+        signature: "get_row(table, row_name, row) -> bool",
+        doc: "Whether the data table has a row of that name, setting `row`, a variable of the table's \
+              row struct, to it when it has. As an `if`'s condition, the Get Data Table Row node's \
+              Row Found and Row Not Found go straight to the `if`'s sides.",
+        example: "var TagTable: DataTable\nvar Row: GameplayTagTableRow\n\nfn Describe(tag: name) -> string {\n    \
+                  if get_row(TagTable, tag, Row) {\n        return Row.DevComment\n    }\n    return \"\"\n}",
     },
     Function {
         name: "construct",
-        signature: "construct(Class, outer) -> Class",
+        signature: "construct(class, outer) -> an object of class",
         doc: "A new object of the class, held by `outer`, which it lives as long as. Not for an actor, \
               which is spawned, or a widget Blueprint, which `create_widget` makes.",
         example: "fn F(owner: Object) -> HorizontalBox {\n    return construct(HorizontalBox, owner)\n}",
+    },
+    Function {
+        name: "spawn",
+        signature: "spawn(class, transform, [collision], [owner], [scale_method], name: value...) -> an actor of class",
+        doc: "A new actor of the class, spawned at the transform, as the Spawn Actor from Class node does. \
+              `collision`, an `ESpawnActorCollisionHandlingMethod`, says what happens where it would \
+              collide, `owner` is the actor that owns it, and `scale_method`, an `ESpawnActorScaleMethod`, \
+              says how the transform's scale meets its root's. Each left out is as the node has it. \
+              A property the class exposes on spawn is given by name after these, as `Name: value`, \
+              on the pin the node has for it.",
+        example: "blueprint BP_Crate : Actor at /Game/Props/BP_Crate\n\nfn Drop(at: Transform) -> BP_Crate {\n    \
+                  return spawn(BP_Crate, at, ESpawnActorCollisionHandlingMethod.AlwaysSpawn)\n}",
     },
     Function {
         name: "include",
@@ -279,9 +405,24 @@ pub const FUNCTIONS: &[Function] = &[
     },
     Function {
         name: "subsystem",
-        signature: "subsystem(Class) -> Class",
+        signature: "subsystem(class) -> the subsystem of class",
         doc: "The engine's subsystem of the class, or in an editor Blueprint, the editor's.",
         example: "fn F() -> bool {\n    return subsystem(DataDrivenCVarEngineSubsystem) != none\n}",
+    },
+    Function {
+        name: "load",
+        signature: "load(reference) -> what reference refers to",
+        doc: "Loads what a soft reference refers to, waits until it has, and gives it: from a `soft<T>`, \
+              the object, and from a `soft<class<T>>`, the class, as a `class<T>`. It calls \
+              `KismetSystemLibrary.LoadAsset_Blocking`, or for a class, `LoadClassAsset_Blocking`.",
+        example: "fn F() -> class<Actor> {\n    return load(Spawns)\n}",
+    },
+    Function {
+        name: "valid",
+        signature: "valid(reference) -> bool",
+        doc: "Whether a soft reference refers to anything. It calls \
+              `KismetSystemLibrary.IsValidSoftObjectReference`, or for a class, `IsValidSoftClassReference`.",
+        example: "fn F() -> bool {\n    return valid(Icon)\n}",
     },
 ];
 
@@ -289,71 +430,12 @@ pub fn function(name: &str) -> Option<&'static Function> {
     FUNCTIONS.iter().find(|f| f.name == name)
 }
 
-/// What a method is called on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum On {
-    Soft,
-}
-
-impl On {
-    /// How an error message names it.
-    pub fn a(self) -> &'static str {
-        match self {
-            On::Soft => "a soft reference",
-        }
-    }
-}
-
-/// `value.name(params)` on an array, a set, a map or a soft reference.
-pub struct Method {
-    pub on: On,
-    pub name: &'static str,
-    pub params: &'static [&'static str],
-    /// What it gives back, as the reference says it.
-    pub returns: Option<&'static str>,
-    /// The library function it calls, and for a soft reference to a class, the one it calls then.
-    pub function: &'static str,
-    pub class_function: Option<&'static str>,
-    /// Whether it only computes a value, so it cannot stand on its own.
-    pub pure: bool,
-    pub doc: &'static str,
-}
-
-pub const METHODS: &[Method] = &[
-    Method {
-        on: On::Soft,
-        name: "load",
-        params: &[],
-        returns: Some("the object, or the class"),
-        function: "LoadAsset_Blocking",
-        class_function: Some("LoadClassAsset_Blocking"),
-        pure: false,
-        doc: "Loads what it refers to, waits until it has, and gives it.",
-    },
-    Method {
-        on: On::Soft,
-        name: "valid",
-        params: &[],
-        returns: Some("`bool`"),
-        function: "IsValidSoftObjectReference",
-        class_function: Some("IsValidSoftClassReference"),
-        pure: true,
-        doc: "Whether it refers to anything.",
-    },
-];
-
-pub fn method(on: On, name: &str, args: usize) -> Option<&'static Method> {
-    METHODS.iter().find(|m| m.on == on && m.name == name && m.params.len() == args)
-}
-
-/// Everything `on` has, as an error message lists it: "add(item), length() and clear()".
-pub fn methods_of(on: On) -> String {
-    let all: Vec<String> = METHODS.iter().filter(|m| m.on == on).map(|m| format!("{}({})", m.name, m.params.join(", "))).collect();
-    match all.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        None => String::new(),
-    }
+/// What a function takes, as its signature says and an error says it:
+/// `create_widget() takes class, [owning_player]`.
+pub fn takes(name: &str) -> String {
+    let f = function(name).expect("a function the language gives");
+    let args = f.signature.split_once('(').and_then(|(_, rest)| rest.rsplit_once(')')).map_or("", |(args, _)| args);
+    format!("{name}() takes {args}")
 }
 
 /// How an operator is lowered for one kind of value.
@@ -380,7 +462,7 @@ const fn string(op: BinaryOp, function: &'static str, returns: Kind) -> Operator
 
 pub const OPERATORS: &[Operator] = {
     use BinaryOp::*;
-    use Kind::{Bool, Byte, Enum, Float, Int, Name, Object, Str};
+    use Kind::{Bool, Byte, Class, Enum, Float, Int, Name, Object, Str};
     &[
         math(Add, Int, "Add_IntInt", Int),
         math(Sub, Int, "Subtract_IntInt", Int),
@@ -419,6 +501,8 @@ pub const OPERATORS: &[Operator] = {
         math(Ne, Byte, "NotEqual_ByteByte", Bool),
         math(Eq, Object, "EqualEqual_ObjectObject", Bool),
         math(Ne, Object, "NotEqual_ObjectObject", Bool),
+        math(Eq, Class, "EqualEqual_ClassClass", Bool),
+        math(Ne, Class, "NotEqual_ClassClass", Bool),
         Operator { op: Eq, on: Enum, lowering: Lowering::EnumEqual },
         Operator { op: Ne, on: Enum, lowering: Lowering::EnumEqual },
     ]
@@ -477,6 +561,7 @@ mod page {
             Ty::Byte => "byte".into(),
             Ty::Int => "int".into(),
             Ty::Int64 => "int64".into(),
+            Ty::Sized(width) => width.name().into(),
             Ty::Float => "float".into(),
             Ty::Str => "string".into(),
             Ty::Name => "name".into(),
@@ -489,7 +574,7 @@ mod page {
             Ty::Set(t) => format!("set<{}>", written(t)),
             Ty::Map(k, v) => format!("map<{}, {}>", written(k), written(v)),
             Ty::Delegate(_) => ty.to_string(),
-            Ty::Null | Ty::Record(_) => unreachable!("no parameter has this type"),
+            Ty::Null | Ty::Record(_) | Ty::AssetFields(_) => unreachable!("no parameter has this type"),
         }
     }
 
@@ -641,6 +726,12 @@ mod page {
         }
 
         out.push_str("## Conversions\n\nWhat each conversion takes, and the Blueprint function it calls.\n\n");
+        out.push_str(
+            "`string()` gives a value to work with, such as to log or to use as a key, and `text()` a value to \
+             show a player, as Unreal's FString and FText are. So `string()` of an enum's value is its name, such as \
+             `E_Tool::Saw`, as `name()` is, and `text()` is its label, such as `Hand Saw`. Its number as a string \
+             is a call of the byte's conversion, `KismetStringLibrary.Conv_ByteToString(value)`.\n\n",
+        );
         out.push_str("| Conversion | Of | Calls |\n| --- | --- | --- |\n");
         for c in CONVERSIONS {
             let calls = if c.steps.is_empty() {
@@ -658,21 +749,6 @@ mod page {
         out.push_str(&block(&["let shown = string(Lives)", "let rounded = int(Speed)", "let exact = float(Lives)", "let heading = text(Title)"]));
 
         out.push_str(&container_sections());
-
-        for (on, title, intro) in [(On::Soft, "Soft reference methods", "`load()` on a `soft<class<T>>` gives the class, as a `class<T>`.")] {
-            writeln!(out, "\n## {title}\n\n{intro}\n\n| Method | Gives | Does | Calls |\n| --- | --- | --- | --- |").unwrap();
-            for m in METHODS.iter().filter(|m| m.on == on) {
-                let pure = if m.pure { " Pure, so it cannot stand on its own." } else { "" };
-                let calls = match m.class_function {
-                    Some(class) => format!("`{}`, or for a class, `{class}`", m.function),
-                    None => format!("`{}`", m.function),
-                };
-                writeln!(out, "| `{}({})` | {} | {}{pure} | {calls} |", m.name, m.params.join(", "), m.returns.unwrap_or("nothing"), m.doc)
-                    .unwrap();
-            }
-            out.push('\n');
-            out.push_str(&block(&["let spawned = Spawns.load()", "let has_icon = Icon.valid()"]));
-        }
 
         // The levels in order, numbered, as the order is what they say.
         out.push_str("\n## Operators\n\nFrom loosest to tightest. Parentheses group as usual.\n\n");
@@ -714,6 +790,13 @@ mod page {
         out.push('\n');
         out.push_str(&block(&["let playing = Alive && Lives > 0", "let doubled = Speed * 2.0", "let greeting = Title + \"!\"", "let aimed = Target != none"]));
         out
+    }
+
+    #[test]
+    fn a_patterns_names_are_read_as_the_engine_reads_them() {
+        assert_eq!(super::format_parameters("{Current} / {Max}, {Current}"), ["Current", "Max"]);
+        assert_eq!(super::format_parameters("`{Not} {0} {} {open"), ["0"]);
+        assert_eq!(super::format_parameters("{a}{A}"), ["a", "A"]);
     }
 
     #[test]

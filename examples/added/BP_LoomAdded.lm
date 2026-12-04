@@ -1,0 +1,21 @@
+blueprint BP_LoomAdded : Actor at /Game/Loom/Examples/added/BP_LoomAdded
+
+var Tag: string = ""
+var Height: float = 0.0
+var Count: int = 0
+
+// A component added while the game runs, from a template that sets its fields, placed by the
+// transform relative to the actor.
+fn Add() {
+    let added = add_component(SceneComponent(ComponentTags: ["grown"]), Transform(Location: Vector(X: 0.0, Y: 0.0, Z: 10.0), Rotation: Rotator(Pitch: 0.0, Yaw: 0.0, Roll: 0.0)))
+    Tag = string(added.ComponentTags[0])
+    Height = added.RelativeLocation.Z
+}
+
+// Each node has its own template, and each call adds a component of its own.
+fn AddTwice() {
+    let first = add_component(SceneComponent(ComponentTags: ["a", "b"]), Transform(Location: Vector(X: 0.0, Y: 0.0, Z: 0.0), Rotation: Rotator(Pitch: 0.0, Yaw: 0.0, Roll: 0.0)), true)
+    let second = add_component(SceneComponent, Transform(Location: Vector(X: 0.0, Y: 0.0, Z: 0.0), Rotation: Rotator(Pitch: 0.0, Yaw: 0.0, Roll: 0.0)), true)
+    second.ComponentTags.Add("c")
+    Count = first.ComponentTags.Length() * 10 + second.ComponentTags.Length()
+}

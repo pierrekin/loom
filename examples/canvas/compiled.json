@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "ops": [
+    {"op":"blueprint","path":"/Game/Loom/Examples/canvas/WBP_LoomCanvas","parent":"/Script/UMG.UserWidget","source":"examples/canvas/WBP_LoomCanvas.lm","widget":true,"canvas":"Loom_Canvas"},
+    {"op":"canvas"},
+    {"op":"compile"},
+    {"op":"save"}
+  ]
+}

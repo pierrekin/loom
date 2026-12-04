@@ -8,6 +8,8 @@ default PrimaryActorTick.TickInterval = 0.5
 
 var Span: float = 0.0
 var Count: int = 0
+// Never saved, so each object starts from its default.
+transient var Scratch: int = 3
 
 fn Read() {
     Span = InitialLifeSpan

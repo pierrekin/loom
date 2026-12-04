@@ -12,6 +12,17 @@
 //! the cycle go to the copy instead. The copy runs the same statements in the same order, and then
 //! enters the cycle at its first entry. That is bounded by the same limit as the output.
 //!
+//! A push of a place the stack already holds is code that jumps back before a push it has made
+//! and pushes again, as a loop's body wired back to a node before the loop does. Each pass leaves
+//! one more place on the stack, so no state repeats. Such a place, and every place held with it but
+//! the bottom one, is kept at run time instead, from its push on, in an array of the function's
+//! own: the push sets or adds to it, and a pop is a test of whether it is empty, which pops what is
+//! held, and of which place it ends with, which it removes and goes on at. While the array is kept,
+//! the code after a push and the place of each jump are put in it too and popped, so every way
+//! into that code is the one pop, which makes it a single loop that writes each place it goes on at
+//! once, rather than every way the places can join. Once a pop finds the array empty, the stack is
+//! again only what is held.
+//!
 //! The graph is then written out as structured code. A cycle is a loop, whose exits break to the
 //! first node every exit goes through. A condition is an if, whose arms end at the first node
 //! every path from both arms goes through, and that node follows the if. What one arm alone
@@ -19,7 +30,7 @@
 //! with several ways in may be written more than once. That is bounded: past a generous limit the
 //! code is refused rather than copied without end.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::{bail, Result};
 
@@ -29,17 +40,33 @@ type NodeId = usize;
 
 /// The node that ends the function or the handler.
 const END: NodeId = 0;
-/// Deeper than Sequences nest: a flow stack that grows past it is a cycle pushing on every pass.
-const MAX_STACK: usize = 64;
+/// The state of a pop from the run's array, which goes on alike wherever it pops from.
+const SPILLED_POP: usize = usize::MAX;
 /// How many times the instructions' count the output may reach before its joins are refused.
 const MAX_GROWTH: usize = 20;
+
+/// The statements and conditions that keep the places of a flow stack that grows without end in
+/// an array at run time. A place is the offset a pop goes on at.
+pub trait RunStack<S, C> {
+    /// Sets the array to these places, the last on top.
+    fn start(&self, places: &[usize]) -> S;
+    /// Adds a place on top.
+    fn push(&self, place: usize) -> S;
+    /// Removes the place on top.
+    fn pop(&self) -> S;
+    /// Whether the array is empty.
+    fn is_empty(&self) -> C;
+    /// Whether the place on top is this one.
+    fn top_is(&self, place: usize) -> C;
+}
 
 /// Structures the code that runs from `entry`. With `entry` None, the code is a function's, run
 /// from its first instruction with an empty flow stack. With `Some(offset)`, it is an event
 /// graph's, entered at that offset with the flow stack its preamble (the instructions before its
-/// `ComputedJump`) leaves.
-pub fn structure<S: Clone, C: Clone>(code: &Code<S, C>, entry: Option<usize>) -> Result<Vec<Flow<S, C>>> {
-    let (nodes, start) = Builder::build(code, entry)?;
+/// `ComputedJump`) leaves. A flow stack that grows without end is kept at run time with `stack`'s
+/// statements.
+pub fn structure<S: Clone, C: Clone>(code: &Code<S, C>, entry: Option<usize>, stack: &dyn RunStack<S, C>) -> Result<Vec<Flow<S, C>>> {
+    let (nodes, start) = Builder::build(code, entry, stack)?;
     if start == END {
         return Ok(Vec::new());
     }
@@ -94,24 +121,71 @@ impl<S, C> Node<S, C> {
     }
 }
 
+/// The flow stack at a state: the places it holds, bottom first, and, when `spilled`, those above
+/// them that the run keeps in its array, which may be none.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Stack {
+    held: Vec<usize>,
+    spilled: bool,
+}
+
+impl Stack {
+    fn held(held: Vec<usize>) -> Stack {
+        Stack { held, spilled: false }
+    }
+}
+
 /// Runs the bytecode symbolically from the entry, making a node for each state it reaches.
 struct Builder<'a, S, C> {
     code: &'a Code<S, C>,
+    run_stack: &'a dyn RunStack<S, C>,
+    /// The places a pop from the run's array tests for.
+    places: BTreeSet<usize>,
+    /// The places pushed again while held, whose every push goes in the run's array.
+    repeating: BTreeSet<usize>,
+    /// The places the code puts in the run's array.
+    spilled: BTreeSet<usize>,
+    /// The places the code pushes again while held.
+    repeated: BTreeSet<usize>,
+    /// The first pop from the run's array above each stack held, whose offset its node is given.
+    pops: HashMap<Vec<usize>, usize>,
     /// Each instruction's index by its offset.
     index: HashMap<usize, usize>,
     /// Whether the code is an event graph's.
     graph: bool,
     /// The flow stack an event graph's preamble leaves; empty for a function.
     preamble: Vec<usize>,
-    states: HashMap<(usize, Vec<usize>), NodeId>,
+    states: HashMap<(usize, Stack), NodeId>,
     nodes: Vec<Option<Node<S, C>>>,
     /// Nodes made but not yet filled in, with their states.
-    pending: Vec<(NodeId, usize, Vec<usize>)>,
+    pending: Vec<(NodeId, usize, Stack)>,
 }
 
 impl<'a, S: Clone, C: Clone> Builder<'a, S, C> {
-    /// The graph of the code from `entry`, and the node it starts at.
-    fn build(code: &'a Code<S, C>, entry: Option<usize>) -> Result<(Vec<Node<S, C>>, NodeId)> {
+    /// The graph of the code from `entry`, and the node it starts at. A pop from the run's array
+    /// tests for every place the code puts in it, which are known only once it is built, so it is
+    /// built again until they are the places it tested for. A place pushed again while held goes
+    /// in the run's array at its every push, or each order the stack held places in before it
+    /// would be a copy of the code, so it is built again until no other place is.
+    fn build(code: &'a Code<S, C>, entry: Option<usize>, run_stack: &'a dyn RunStack<S, C>) -> Result<(Vec<Node<S, C>>, NodeId)> {
+        let (mut places, mut repeating) = (BTreeSet::new(), BTreeSet::new());
+        loop {
+            let (built, spilled, repeated) = Builder::build_with(code, entry, run_stack, places.clone(), repeating.clone())?;
+            if spilled.is_subset(&places) && repeated.is_subset(&repeating) {
+                return Ok(built);
+            }
+            places.extend(spilled);
+            repeating.extend(repeated);
+        }
+    }
+
+    fn build_with(
+        code: &'a Code<S, C>,
+        entry: Option<usize>,
+        run_stack: &'a dyn RunStack<S, C>,
+        places: BTreeSet<usize>,
+        repeating: BTreeSet<usize>,
+    ) -> Result<((Vec<Node<S, C>>, NodeId), BTreeSet<usize>, BTreeSet<usize>)> {
         let index = code.insns.iter().enumerate().map(|(i, (at, _))| (*at, i)).collect::<HashMap<_, _>>();
         let mut preamble = Vec::new();
         let start = match entry {
@@ -121,7 +195,7 @@ impl<'a, S: Clone, C: Clone> Builder<'a, S, C> {
                 }
                 match code.insns.first() {
                     Some((at, _)) => *at,
-                    None => return Ok((vec![Node::End], END)),
+                    None => return Ok(((vec![Node::End], END), BTreeSet::new(), BTreeSet::new())),
                 }
             }
             Some(at) => {
@@ -131,6 +205,8 @@ impl<'a, S: Clone, C: Clone> Builder<'a, S, C> {
                 for (offset, insn) in &code.insns[..jump] {
                     match insn {
                         Insn::Push(target) => preamble.push(*target),
+                        // The tracepoints the editor's compile leaves.
+                        Insn::Nothing => {}
                         _ => unexpected!(at: *offset, "an event graph whose preamble has more than pushes before its entry jump"),
                     }
                 }
@@ -142,6 +218,12 @@ impl<'a, S: Clone, C: Clone> Builder<'a, S, C> {
         };
         let mut builder = Builder {
             code,
+            run_stack,
+            places,
+            repeating,
+            spilled: BTreeSet::new(),
+            repeated: BTreeSet::new(),
+            pops: HashMap::new(),
             index,
             graph: entry.is_some(),
             preamble: preamble.clone(),
@@ -149,13 +231,64 @@ impl<'a, S: Clone, C: Clone> Builder<'a, S, C> {
             nodes: vec![Some(Node::End)],
             pending: Vec::new(),
         };
-        let start = builder.resolve(start, preamble)?;
+        let start = builder.resolve(start, Stack::held(preamble))?;
         while let Some((id, at, stack)) = builder.pending.pop() {
             let node = builder.fill(at, stack)?;
             builder.nodes[id] = Some(node);
         }
         let nodes = builder.nodes.into_iter().map(|node| node.expect("every pending node is filled")).collect();
-        Ok((nodes, start))
+        Ok(((nodes, start), builder.spilled, builder.repeated))
+    }
+
+    /// The node for a state at an instruction that does something, made the first time the state
+    /// is reached and filled in later.
+    fn state(&mut self, at: usize, stack: Stack) -> NodeId {
+        let key = (at, stack);
+        if let Some(&id) = self.states.get(&key) {
+            return id;
+        }
+        let id = self.nodes.len();
+        self.nodes.push(None);
+        self.pending.push((id, key.0, key.1.clone()));
+        self.states.insert(key, id);
+        id
+    }
+
+    /// Adds a node made from the run's array.
+    fn add(&mut self, node: Node<S, C>) -> NodeId {
+        self.nodes.push(Some(node));
+        self.nodes.len() - 1
+    }
+
+    /// The node of a pop at `at` from a stack the run keeps above what is held. Every such pop
+    /// above the same places held is one node.
+    fn spilled_pop(&mut self, at: usize, stack: Stack) -> NodeId {
+        self.pops.entry(stack.held.clone()).or_insert(at);
+        self.state(SPILLED_POP, stack)
+    }
+
+    /// A pop from a stack the run keeps above what is held: when the run's array is empty, it pops
+    /// what is held; else it goes on at the place on top, which it removes.
+    fn pop_spilled(&mut self, stack: &Stack) -> Result<Node<S, C>> {
+        let at = self.pops[&stack.held];
+        let mut held = stack.held.clone();
+        let empty = match held.pop() {
+            Some(target) => self.resolve(target, Stack::held(held))?,
+            None => END,
+        };
+        let places = self.places.iter().copied().collect::<Vec<_>>();
+        // Until the places are known, the build is only to find them, and is built again.
+        let mut otherwise = END;
+        for (i, &place) in places.iter().enumerate().rev() {
+            let next = self.resolve(place, stack.clone())?;
+            let popped = self.add(Node::Stmt { at, stmt: self.run_stack.pop(), next });
+            otherwise = if i + 1 == places.len() {
+                popped
+            } else {
+                self.add(Node::Cond { at, cond: self.run_stack.top_is(place), then: popped, otherwise })
+            };
+        }
+        Ok(Node::Cond { at, cond: self.run_stack.is_empty(), then: empty, otherwise })
     }
 
     fn insn(&self, at: usize) -> Result<&'a Insn<S, C>> {
@@ -175,42 +308,40 @@ impl<'a, S: Clone, C: Clone> Builder<'a, S, C> {
 
     /// The node that runs from a state, following jumps, pushes and pops until an instruction that
     /// does something.
-    fn resolve(&mut self, mut at: usize, mut stack: Vec<usize>) -> Result<NodeId> {
+    fn resolve(&mut self, mut at: usize, mut stack: Stack) -> Result<NodeId> {
         for _ in 0..=self.code.insns.len() {
             match self.insn(at)? {
+                Insn::Jump(_) if stack.spilled => return Ok(self.state(at, stack)),
                 Insn::Jump(target) => at = *target,
+                Insn::Nothing => at = self.after(at)?,
+                // A push the run keeps, or one that starts keeping them: of a place already held,
+                // or of one that is pushed again while held.
+                Insn::Push(target) if stack.spilled || stack.held.contains(target) || self.repeating.contains(target) => {
+                    return Ok(self.state(at, stack))
+                }
                 Insn::Push(target) => {
-                    if stack.len() >= MAX_STACK {
-                        unexpected!(at: at, "a flow stack that grows without end: code after this push jumps back before it, so every pass pushes again");
-                    }
-                    stack.push(*target);
+                    stack.held.push(*target);
                     at = self.after(at)?;
                 }
-                Insn::Pop => match stack.pop() {
+                Insn::Pop if stack.spilled => return Ok(self.spilled_pop(at, stack)),
+                Insn::Pop => match stack.held.pop() {
                     Some(target) => at = target,
                     None => return Ok(END),
                 },
                 Insn::Return => return Ok(END),
                 Insn::ComputedJump => unexpected!(at: at, "code that reaches the event graph's entry jump"),
                 Insn::End => unexpected!(at: at, "code that runs off the end of the bytecode"),
-                Insn::Stmt(_) | Insn::Latent { .. } | Insn::JumpIfNot(..) | Insn::PopIfNot(_) => {
-                    let key = (at, stack);
-                    if let Some(&id) = self.states.get(&key) {
-                        return Ok(id);
-                    }
-                    let id = self.nodes.len();
-                    self.nodes.push(None);
-                    self.pending.push((id, key.0, key.1.clone()));
-                    self.states.insert(key, id);
-                    return Ok(id);
-                }
+                Insn::Stmt(_) | Insn::Latent { .. } | Insn::JumpIfNot(..) | Insn::PopIfNot(_) => return Ok(self.state(at, stack)),
             }
         }
         unexpected!(at: at, "jumps that never reach a statement")
     }
 
     /// The node for a state at an instruction that does something.
-    fn fill(&mut self, at: usize, stack: Vec<usize>) -> Result<Node<S, C>> {
+    fn fill(&mut self, at: usize, stack: Stack) -> Result<Node<S, C>> {
+        if at == SPILLED_POP {
+            return self.pop_spilled(&stack);
+        }
         Ok(match self.insn(at)? {
             Insn::Stmt(stmt) => {
                 let next = self.resolve(self.after(at)?, stack)?;
@@ -220,13 +351,13 @@ impl<'a, S: Clone, C: Clone> Builder<'a, S, C> {
                 if !self.graph {
                     unexpected!(at: at, "a wait in a function, which only an event graph can do");
                 }
-                if stack != self.preamble {
+                if stack.spilled || stack.held != self.preamble {
                     cannot!(at: at, "a wait inside a Sequence's first pin or a loop's body, since the code after it would run before the wait is over");
                 }
-                if !self.thread_ends(self.after(at)?, stack)? {
+                if !self.thread_ends(self.after(at)?, stack.held)? {
                     cannot!(at: at, "code that follows a wait in the same thread");
                 }
-                let next = self.resolve(*resume, self.preamble.clone())?;
+                let next = self.resolve(*resume, Stack::held(self.preamble.clone()))?;
                 Node::Wait { at, call: call.clone(), next }
             }
             Insn::JumpIfNot(cond, target) => {
@@ -235,15 +366,52 @@ impl<'a, S: Clone, C: Clone> Builder<'a, S, C> {
                 Node::Cond { at, cond: cond.clone(), then, otherwise }
             }
             Insn::PopIfNot(cond) => {
-                let mut popped = stack.clone();
-                let then = self.resolve(self.after(at)?, stack)?;
-                let otherwise = match popped.pop() {
-                    Some(target) => self.resolve(target, popped)?,
-                    None => END,
+                let then = self.resolve(self.after(at)?, stack.clone())?;
+                let otherwise = if stack.spilled {
+                    self.spilled_pop(at, stack)
+                } else {
+                    let mut popped = stack.held;
+                    match popped.pop() {
+                        Some(target) => self.resolve(target, Stack::held(popped))?,
+                        None => END,
+                    }
                 };
                 Node::Cond { at, cond: cond.clone(), then, otherwise }
             }
-            Insn::Jump(_) | Insn::Push(_) | Insn::Pop | Insn::Return | Insn::ComputedJump | Insn::End => {
+            Insn::Push(target) => {
+                let next = self.after(at)?;
+                if stack.spilled {
+                    self.spilled.insert(*target);
+                    let next = self.resolve(next, stack)?;
+                    Node::Stmt { at, stmt: self.run_stack.push(*target), next }
+                } else {
+                    // The places from the first push of this one on, if it is held, are kept by the
+                    // run from now.
+                    let mut held = stack.held;
+                    let mut kept = match held.iter().position(|place| place == target) {
+                        Some(first) => {
+                            self.repeated.insert(*target);
+                            self.repeated.extend(held.iter().skip(1).copied());
+                            held.split_off(first)
+                        }
+                        None => Vec::new(),
+                    };
+                    // The code after the push is reached by a pop too, so that every way into the
+                    // code that keeps the array is through its pop, which makes that one loop.
+                    kept.extend([*target, next]);
+                    self.spilled.extend(kept.iter().copied());
+                    let next = self.spilled_pop(at, Stack { held, spilled: true });
+                    Node::Stmt { at, stmt: self.run_stack.start(&kept), next }
+                }
+            }
+            // A jump while the run keeps the stack is a push of where it goes and a pop, so the code
+            // that keeps the array is a loop around the pop, each place it goes on at written once.
+            Insn::Jump(target) => {
+                self.spilled.insert(*target);
+                let next = self.spilled_pop(at, stack);
+                Node::Stmt { at, stmt: self.run_stack.push(*target), next }
+            }
+            Insn::Nothing | Insn::Pop | Insn::Return | Insn::ComputedJump | Insn::End => {
                 unreachable!("resolve stops only at instructions that do something")
             }
         })
@@ -255,6 +423,7 @@ impl<'a, S: Clone, C: Clone> Builder<'a, S, C> {
         for _ in 0..=self.code.insns.len() {
             match self.insn(at)? {
                 Insn::Jump(target) => at = *target,
+                Insn::Nothing => at = self.after(at)?,
                 Insn::Pop => match stack.pop() {
                     Some(target) => at = target,
                     None => return Ok(true),
@@ -849,11 +1018,32 @@ fn hoist<S, C>(out: &mut Vec<Flow<S, C>>) {
 #[cfg(test)]
 mod tests {
     use super::super::code::{Code, Flow, Insn};
-    use super::structure;
+    use super::{structure, RunStack};
 
     type S = &'static str;
     type C = &'static str;
     type F = Flow<S, C>;
+
+    /// The run's array as `stack`, its statements and tests spelled out.
+    struct Spelled;
+
+    impl RunStack<S, C> for Spelled {
+        fn start(&self, places: &[usize]) -> S {
+            Box::leak(format!("stack := {places:?}").into_boxed_str())
+        }
+        fn push(&self, place: usize) -> S {
+            Box::leak(format!("push {place}").into_boxed_str())
+        }
+        fn pop(&self) -> S {
+            "pop"
+        }
+        fn is_empty(&self) -> C {
+            "empty"
+        }
+        fn top_is(&self, place: usize) -> C {
+            Box::leak(format!("top is {place}").into_boxed_str())
+        }
+    }
 
     fn code(insns: Vec<(usize, Insn<S, C>)>) -> Code<S, C> {
         Code { insns }
@@ -895,13 +1085,13 @@ mod tests {
 
     #[track_caller]
     fn check(code: &Code<S, C>, entry: Option<usize>, expected: Vec<F>) {
-        let got = structure(code, entry).unwrap_or_else(|e| panic!("{e}"));
+        let got = structure(code, entry, &Spelled).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(got, expected, "\n     got: {}\nexpected: {}", show(&got), show(&expected));
     }
 
     #[track_caller]
     fn fails(code: &Code<S, C>, entry: Option<usize>, message: &str) {
-        match structure(code, entry) {
+        match structure(code, entry, &Spelled) {
             Ok(got) => panic!("structured, as {}, but should have failed with {message:?}", show(&got)),
             Err(e) => {
                 assert!(e.to_string().contains(message), "the error {e:?} should mention {message:?}");
@@ -1615,9 +1805,55 @@ mod tests {
     }
 
     #[test]
-    fn jump_back_before_a_push_is_refused() {
+    fn a_push_a_jump_back_passes_again_is_kept_at_run_time() {
+        // While c holds, a's code pushes after's place and runs body, which jumps back to a with
+        // the place still pushed, so each pass leaves one more. Once c fails, each place pops to
+        // after, and the last pop ends the function. The first push starts the run's array, with
+        // the code after it as the place it goes on at, and the jump back is a push of a's place.
+        let code = code(vec![
+            (0, Insn::Stmt("a")),
+            (10, Insn::JumpIfNot("c", 60)),
+            (20, Insn::Push(50)),
+            (30, Insn::Stmt("body")),
+            (40, Insn::Jump(0)),
+            (50, Insn::Stmt("after")),
+            (55, Insn::Pop),
+            (60, Insn::Pop),
+            (70, Insn::End),
+        ]);
+        check(
+            &code,
+            None,
+            vec![
+                st(0, "a"),
+                iff(
+                    "c",
+                    vec![
+                        st(20, "stack := [50, 30]"),
+                        lp(vec![
+                            iff("empty", vec![Flow::Break(0)], vec![]),
+                            iff(
+                                "top is 0",
+                                vec![st(20, "pop"), st(0, "a"), iff("c", vec![st(20, "push 50"), st(30, "body"), st(40, "push 0")], vec![])],
+                                vec![iff(
+                                    "top is 30",
+                                    vec![st(20, "pop"), st(30, "body"), st(40, "push 0")],
+                                    vec![st(20, "pop"), st(50, "after")],
+                                )],
+                            ),
+                        ]),
+                    ],
+                    vec![],
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_jump_back_over_two_pushes_pops_to_the_place_on_top() {
         // The inner loop's body jumps to the outer loop's header with both increments pushed, so
-        // every pass pushes again.
+        // every pass pushes both again, and a pop goes on at whichever place is on top: an
+        // increment, or where a jump goes.
         let code = code(vec![
             (0, Insn::Push(200)),
             (5, Insn::Stmt("i := 0")),
@@ -1639,7 +1875,10 @@ mod tests {
             (200, Insn::Return),
             (202, Insn::End),
         ]);
-        fails(&code, None, "unexpected input, at offset 70: a flow stack that grows without end");
+        let got = show(&structure(&code, None, &Spelled).unwrap());
+        for part in ["stack := [150, 40]", "push 120", "if top is 120 {pop; j := j + 1; push 50}", "pop; i := i + 1; push 10", "if empty {break}"] {
+            assert!(got.contains(part), "{got} should have {part:?}");
+        }
     }
 
     #[test]

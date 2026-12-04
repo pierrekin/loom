@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 /** Where the plugin keeps the programs it runs, under a project's root. */
-export const PLUGIN_PROGRAMS = path.join('Plugins', 'LoomEditor', 'Binaries', 'ThirdParty', 'Loom');
+export const PLUGIN_PROGRAMS = path.join('Plugins', 'Loom', 'Binaries', 'ThirdParty', 'Loom');
 
 /** The setting that names another `loom` to run. */
 export const PATH_SETTING = 'loom.server.path';
@@ -38,7 +38,7 @@ export function findProgram(root: string, setting: string | undefined, platform 
   }
   const program = platformProgram(platform);
   if (program === undefined) {
-    return { ok: false, message: `The LoomEditor plugin has no loom for ${platform}: set ${PATH_SETTING} to a loom to run.` };
+    return { ok: false, message: `The Loom plugin has no loom for ${platform}: set ${PATH_SETTING} to a loom to run.` };
   }
   const found = path.join(root, PLUGIN_PROGRAMS, program);
   if (runnable(found, platform)) {

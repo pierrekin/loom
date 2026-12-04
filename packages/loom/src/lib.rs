@@ -2,12 +2,14 @@
 //! project's sources and types.
 
 mod builtins;
+pub mod built;
 pub mod docs;
 mod editors;
 #[cfg(test)]
 mod fixtures;
 pub mod lift;
 pub mod lower;
+pub mod nodes;
 pub mod ops;
 pub mod project;
 mod reference;

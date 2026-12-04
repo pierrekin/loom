@@ -1,0 +1,8 @@
+blueprint BP_LoomReconstructed : BP_LoomConstructed at /Game/Loom/Examples/reconstructed/BP_LoomReconstructed
+
+// The editor gives a Blueprint whose parent is a Blueprint a call of the parent's construction
+// script; this one calls it itself, first.
+on UserConstructionScript {
+    super.UserConstructionScript()
+    Built = Built + 10
+}

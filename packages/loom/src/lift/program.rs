@@ -1,23 +1,40 @@
 //! Everything the lifted packages declare, read before any of them is lifted, so each can name
 //! and call the others: their Blueprints' functions, structs and enums.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
+use serde::Deserialize;
 use serde_json::Value;
 
-use super::input::{field_name, str_of, Package, Prop, PropTy, Ref};
+use loom_cooked::{Asset, Expr as Cooked, Values};
+
+use super::input::{field_name, split_function, Prop, PropTy};
 use super::print::name;
 use crate::syntax::{Expr, ExprKind, Span};
-use crate::types::{TypeDb, TypeScope};
+use crate::types::{TypeDb, TypeScope, DATA_INTERFACE};
+
+/// An input key, which Blueprints write by its name alone.
+pub const KEY: &str = "/Script/InputCore.Key";
 
 pub struct Program<'a> {
     pub db: &'a TypeDb,
     pub blueprints: Vec<Blueprint>,
     pub structs: Vec<UserStruct>,
     pub enums: Vec<UserEnum>,
-    /// Packages that could not be read, each with why.
+    /// Assets that could not be read, each with why.
     pub unread: Vec<(String, anyhow::Error)>,
+    /// The Blueprint being lifted, whose names a bare name finds before any type's.
+    lifting: RefCell<Option<InScope>>,
+}
+
+/// What a bare name in a Blueprint's source finds before a type: a local, a parameter, or a member
+/// of the class or of its parents.
+struct InScope {
+    names: HashSet<String>,
+    /// Its nearest native ancestor, whose properties are members too.
+    native: String,
 }
 
 pub struct Blueprint {
@@ -36,7 +53,8 @@ pub struct Blueprint {
     pub interfaces: Vec<String>,
     /// Every function the class compiled, by its cooked name.
     pub functions: HashMap<String, Function>,
-    pub package: Package,
+    /// The Blueprint as the input gives it.
+    pub source: loom_cooked::Blueprint,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +63,8 @@ pub struct Function {
     pub name: String,
     pub params: Vec<Param>,
     pub pure: bool,
+    /// It may be called where its object is only read.
+    pub constant: bool,
     pub is_static: bool,
     pub access: Option<&'static str>,
     /// An event or custom event's stub, which only jumps into the event graph: the graph's
@@ -67,9 +87,14 @@ pub struct Param {
     pub name: String,
     pub ty: PropTy,
     pub dir: Dir,
+    /// A `Ref` the function may not change, which a call passes as it passes an input.
+    pub constant: bool,
     /// The function's return value, which a call gives as its value rather than through an
     /// argument.
     pub ret: bool,
+    /// What a call that leaves the parameter out passes, as `loom.cooked` writes a value, when
+    /// the producer could read it.
+    pub default: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +112,7 @@ pub struct UserStruct {
     pub type_path: String,
     /// Each field's cooked name, its name in loom, and its type, in order.
     pub fields: Vec<(String, String, PropTy)>,
-    pub defaults: Value,
+    pub defaults: Values,
 }
 
 pub struct UserEnum {
@@ -96,103 +121,148 @@ pub struct UserEnum {
     pub type_path: String,
     /// Each value's cooked name, and its name in loom.
     pub values: Vec<(String, String)>,
+    /// Each value's label, in the same order, when it has one other than its name: its display
+    /// name, with its namespace and key when it has one.
+    pub labels: Vec<Option<(String, Option<(String, String)>)>>,
 }
 
 impl<'a> Program<'a> {
-    pub fn read(db: &'a TypeDb, packages: Vec<Package>) -> Result<Program<'a>> {
-        let mut program = Program { db, blueprints: Vec::new(), structs: Vec::new(), enums: Vec::new(), unread: Vec::new() };
-        for package in packages {
-            let path = package.path.clone();
-            if let Err(err) = program.add(package) {
+    pub fn read(db: &'a TypeDb, assets: Vec<Asset>) -> Result<Program<'a>> {
+        let mut program = Program { db, blueprints: Vec::new(), structs: Vec::new(), enums: Vec::new(), unread: Vec::new(), lifting: RefCell::new(None) };
+        for asset in assets {
+            let path = asset.path().to_string();
+            if let Err(err) = program.add(asset) {
                 program.unread.push((path, err));
             }
         }
         Ok(program)
     }
 
-    fn add(&mut self, package: Package) -> Result<()> {
-        let name = package.path.rsplit('/').next().unwrap_or_default().to_string();
-        if let Some(s) = package.export("UserDefinedStruct") {
-            let mut fields = Vec::new();
-            for p in s.get("ChildProperties").and_then(Value::as_array).into_iter().flatten() {
-                let prop = Prop::of(p)?;
-                fields.push((prop.name.clone(), own_name(field_name(&prop.name))?, prop.ty));
-            }
-            self.structs.push(UserStruct {
-                type_path: format!("{}.{name}", package.path),
-                name,
-                path: package.path.clone(),
-                fields,
-                defaults: s.get("DefaultProperties").cloned().unwrap_or(Value::Null),
-            });
-            return Ok(());
-        }
-        if let Some(e) = package.export("UserDefinedEnum") {
-            let names = e.get("Names").and_then(Value::as_object).ok_or_else(|| refusal!(Unexpected, "an enum that lists no values"))?;
-            let labels: HashMap<&str, &str> = e
-                .pointer("/Properties/DisplayNameMap")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|m| Some((str_of(m, "Key")?, m.pointer("/Value/SourceString")?.as_str()?)))
-                .collect();
-            let mut values: Vec<(i64, String, String)> = Vec::new();
-            for (full, n) in names {
-                let cooked = full.rsplit("::").next().unwrap_or(full);
-                // The last value is the one the engine adds, _MAX, which is not declared.
-                if cooked.ends_with("_MAX") {
-                    continue;
+    fn add(&mut self, asset: Asset) -> Result<()> {
+        let name = asset.path().rsplit('/').next().unwrap_or_default().to_string();
+        match asset {
+            Asset::Struct(s) => {
+                let mut fields = Vec::new();
+                for p in &s.fields {
+                    let prop = Prop::of(p)?;
+                    fields.push((prop.name.clone(), own_name(field_name(&prop.name))?, prop.ty));
                 }
-                let label = labels.get(cooked).copied().unwrap_or(cooked);
-                values.push((n.as_i64().unwrap_or(0), cooked.to_string(), own_name(label)?));
+                self.structs.push(UserStruct { type_path: format!("{}.{name}", s.path), name, path: s.path, fields, defaults: s.defaults });
             }
-            values.sort_by_key(|v| v.0);
-            self.enums.push(UserEnum {
-                type_path: format!("{}.{name}", package.path),
-                name,
-                path: package.path.clone(),
-                values: values.into_iter().map(|(_, c, n)| (c, n)).collect(),
-            });
-            return Ok(());
-        }
-        let class = package
-            .exports
-            .iter()
-            .find(|e| matches!(str_of(e, "Type"), Some("BlueprintGeneratedClass" | "WidgetBlueprintGeneratedClass")))
-            .ok_or_else(|| refusal!(Inexpressible, "an asset that is not a Blueprint, a struct or an enum"))?;
-        let widget = str_of(class, "Type") == Some("WidgetBlueprintGeneratedClass");
-        let class_name = str_of(class, "Name").ok_or_else(|| refusal!(Unexpected, "a class with no name"))?;
-        let parent = Ref::of(class.get("SuperStruct").ok_or_else(|| refusal!(Unexpected, "a class with no parent"))?)?.path();
-        let mut interfaces = Vec::new();
-        for implemented in class.get("Interfaces").and_then(Value::as_array).into_iter().flatten() {
-            let interface = implemented.get("Class").ok_or_else(|| refusal!(Unexpected, "an implemented interface with no class"))?;
-            interfaces.push(Ref::of(interface)?.path());
-        }
-        let mut functions = HashMap::new();
-        for f in package.exports.iter().filter(|e| str_of(e, "Type") == Some("Function")) {
-            let cooked = str_of(f, "Name").unwrap_or_default().to_string();
-            if cooked.starts_with("ExecuteUbergraph_") || cooked.ends_with("__DelegateSignature") {
-                continue;
+            Asset::Enum(e) => {
+                let mut values: Vec<(i64, String, String, Option<(String, Option<(String, String)>)>)> = Vec::new();
+                for v in &e.values {
+                    // A value keeps its own name, which Blueprints and saved games hold it by, as
+                    // the enum editor's NewEnumerator0, and the name it is shown by is its label,
+                    // a localized text with its key where it has one.
+                    let label = match &v.label {
+                        None => None,
+                        Some(loom_cooked::TextValue::Source(s)) => Some((s.clone(), None)),
+                        Some(loom_cooked::TextValue::Text(loom_cooked::Text::Localized { source, key: Some(key), namespace })) => {
+                            Some((source.clone(), Some((namespace.clone().unwrap_or_default(), key.clone()))))
+                        }
+                        Some(loom_cooked::TextValue::Text(loom_cooked::Text::Localized { source, key: None, .. })) => Some((source.clone(), None)),
+                        Some(loom_cooked::TextValue::Text(loom_cooked::Text::Table { .. })) => not_yet!("enum {name}'s value {} shown by a string table's text", v.name),
+                    };
+                    // A label that is the name, and no more, is no label.
+                    let label = label.filter(|(text, key)| key.is_some() || *text != v.name);
+                    values.push((v.value, v.name.clone(), own_name(&v.name)?, label));
+                }
+                values.sort_by_key(|v| v.0);
+                self.enums.push(UserEnum {
+                    type_path: format!("{}.{name}", e.path),
+                    name,
+                    path: e.path,
+                    labels: values.iter().map(|v| v.3.clone()).collect(),
+                    values: values.into_iter().map(|(_, c, n, _)| (c, n)).collect(),
+                });
             }
-            let function = read_function(f).with_context(|| format!("reading function {cooked}"))?;
-            functions.insert(cooked, function);
+            Asset::Blueprint(source) => {
+                let mut functions = HashMap::new();
+                for f in &source.functions {
+                    // A bound event's stub is named as a signature is, and is not one.
+                    let bound = bound_stubs(&source)?.iter().any(|b| b.function == f.name);
+                    if f.name.starts_with("ExecuteUbergraph_") || (f.name.ends_with("__DelegateSignature") && !bound) {
+                        continue;
+                    }
+                    let function = read_function(f).with_context(|| format!("reading function {}", f.name))?;
+                    functions.insert(f.name.clone(), function);
+                }
+                self.blueprints.push(Blueprint {
+                    class: format!("{}.{}", source.path, source.class),
+                    name,
+                    path: source.path.clone(),
+                    interface: source.parent == crate::types::INTERFACE,
+                    parent: source.parent.clone(),
+                    widget: source.widget,
+                    interfaces: source.interfaces.clone(),
+                    functions,
+                    source: *source,
+                });
+            }
         }
-        self.blueprints.push(Blueprint {
-            class: format!("{}.{class_name}", package.path),
-            name,
-            path: package.path.clone(),
-            interface: parent == crate::types::INTERFACE,
-            parent,
-            widget,
-            interfaces,
-            functions,
-            package,
-        });
         Ok(())
     }
 
     pub fn blueprint(&self, class: &str) -> Option<&Blueprint> {
         self.blueprints.iter().find(|b| b.class == class)
+    }
+
+    /// The type of a property an object of a class has, which a widget or a component template
+    /// may set: one an input's Blueprint declares, of this class or a parent, or one the project's
+    /// types give, whatever order the input holds the Blueprints in.
+    pub fn settable_property(&self, class: &str, field: &str) -> Result<Option<PropTy>> {
+        let mut class = class.to_string();
+        while let Some(bp) = self.blueprint(&class) {
+            if let Some(p) = bp.source.properties.iter().find(|p| p.name == field) {
+                return Ok(Some(Prop::of(p)?.ty));
+            }
+            class = bp.parent.clone();
+        }
+        self.db.editable_property(&class, field).map(|p| PropTy::from_ty(&p.ty)).transpose()
+    }
+
+    /// Whether a class exposes a property on spawn, where an input's Blueprint declares it, of
+    /// this class or a parent. The project's types do not say, so for any other it is not known.
+    pub fn exposed_on_spawn(&self, class: &str, field: &str) -> Result<Option<bool>> {
+        let mut class = class.to_string();
+        while let Some(bp) = self.blueprint(&class) {
+            if let Some(p) = bp.source.properties.iter().find(|p| p.name == field) {
+                return Ok(Some(Prop::of(p)?.exposed));
+            }
+            class = bp.parent.clone();
+        }
+        Ok(None)
+    }
+
+    /// Whether a class has a dispatcher of that name: one of the program's Blueprints, from any
+    /// input, or a class the project's types have.
+    pub fn has_dispatcher(&self, class: &str, name: &str) -> Result<bool> {
+        let mut class = class.to_string();
+        while let Some(bp) = self.blueprint(&class) {
+            if let Some(p) = bp.source.properties.iter().find(|p| p.name == name) {
+                return Ok(matches!(Prop::of(p)?.ty, PropTy::MulticastDelegate));
+            }
+            class = bp.parent.clone();
+        }
+        Ok(self.db.dispatcher(&class, name)?.is_some())
+    }
+
+    /// A property code can set, as `settable_property` finds it, with its name as the class
+    /// spells it, which may differ in case from the name a cook gives.
+    pub fn settable_spelled(&self, class: &str, field: &str) -> Result<Option<(String, PropTy)>> {
+        if let Some(ty) = self.settable_property(class, field)? {
+            return Ok(Some((field.to_string(), ty)));
+        }
+        let mut owner = class.to_string();
+        while let Some(bp) = self.blueprint(&owner) {
+            if let Some(p) = bp.source.properties.iter().find(|p| p.name.eq_ignore_ascii_case(field)) {
+                return Ok(Some((p.name.clone(), Prop::of(p)?.ty)));
+            }
+            owner = bp.parent.clone();
+        }
+        let Some(spelled) = self.db.property_spelling(&owner, field) else { return Ok(None) };
+        Ok(self.settable_property(&owner, &spelled)?.map(|ty| (spelled, ty)))
     }
 
     pub fn user_struct(&self, path: &str) -> Option<&UserStruct> {
@@ -275,10 +345,10 @@ impl<'a> Program<'a> {
     /// How a source names a class: the Blueprint's name for one of the program's, the short name
     /// for the engine's or the game's when that names only it, else its path.
     pub fn class_name(&self, path: &str) -> Result<String> {
-        if let Some(bp) = self.blueprint(path) {
-            return Ok(bp.name.clone());
-        }
         let scope = TypeScope { folder: "", uses: &[] };
+        if let Some(bp) = self.blueprint(path) {
+            return Ok(self.own_name(path, &bp.name, self.db.class_in(&bp.name, true, &scope)));
+        }
         let short = short(path);
         if matches!(self.db.class_in(short, false, &scope), Ok(Some(found)) if found == path) && !self.shadowed(short) {
             return Ok(short.to_string());
@@ -287,10 +357,10 @@ impl<'a> Program<'a> {
     }
 
     pub fn struct_name(&self, path: &str) -> Result<String> {
-        if let Some(s) = self.user_struct(path) {
-            return Ok(s.name.clone());
-        }
         let scope = TypeScope { folder: "", uses: &[] };
+        if let Some(s) = self.user_struct(path) {
+            return Ok(self.own_name(path, &s.name, self.db.structure(&s.name, &scope)));
+        }
         let short = short(path);
         if matches!(self.db.structure(short, &scope), Ok(Some(found)) if found == path) && !self.shadowed(short) {
             return Ok(short.to_string());
@@ -299,15 +369,31 @@ impl<'a> Program<'a> {
     }
 
     pub fn enum_name(&self, path: &str) -> Result<String> {
-        if let Some(e) = self.user_enum(path) {
-            return Ok(e.name.clone());
-        }
         let scope = TypeScope { folder: "", uses: &[] };
+        if let Some(e) = self.user_enum(path) {
+            return Ok(self.own_name(path, &e.name, self.db.enumeration(&e.name, &scope)));
+        }
         let short = short(path);
         if matches!(self.db.enumeration(short, &scope), Ok(Some(found)) if found == path) && !self.shadowed(short) {
             return Ok(short.to_string());
         }
         self.by_path(path, matches!(self.db.enumeration(path, &scope), Ok(Some(_))))
+    }
+
+    /// How a source names one of the inputs' own assets, given what the project's types find by
+    /// its name: its name, unless another of the inputs' assets, or a type of the project's types,
+    /// has that name, as when two mods ship copies of one library or structs of one name; then
+    /// its path.
+    fn own_name(&self, path: &str, short: &str, found: Result<Option<String>>) -> String {
+        let others = self.blueprints.iter().filter(|b| b.name == short).count()
+            + self.structs.iter().filter(|s| s.name == short).count()
+            + self.enums.iter().filter(|e| e.name == short).count();
+        let elsewhere = match found {
+            Ok(Some(found)) => found != path,
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        if others > 1 || elsewhere { path.to_string() } else { short.to_string() }
     }
 
     /// A type written by its path. A native one the project's types do not have, such as one from
@@ -327,6 +413,48 @@ impl<'a> Program<'a> {
             || self.enums.iter().any(|e| e.name == short)
     }
 
+    /// How a function body names a class as a value, as in `Class.f()` or `cast(x, Class)`: as a
+    /// type is named, unless a local, a parameter or a member of the Blueprint being lifted has
+    /// that name, which a bare name finds first; then by its path.
+    pub fn class_value(&self, path: &str) -> Result<String> {
+        let name = self.class_name(path)?;
+        Ok(if self.in_scope(&name) { path.to_string() } else { name })
+    }
+
+    /// Whether a bare name in the Blueprint being lifted finds a local, a parameter or a member.
+    fn in_scope(&self, short: &str) -> bool {
+        self.lifting.borrow().as_ref().is_some_and(|l| l.names.contains(short) || self.db.property(&l.native, short).is_some())
+    }
+
+    /// Lifts `f` as the Blueprint `bp`'s source, so a type its function bodies name as a value
+    /// is written by path where one of its names would be found instead.
+    pub fn in_blueprint<T>(&self, bp: &Blueprint, f: impl FnOnce() -> T) -> T {
+        let mut names = HashSet::new();
+        let mut add = |properties: &[loom_cooked::Property]| names.extend(properties.iter().map(|p| p.name.clone()));
+        let mut class = bp.class.clone();
+        while let Some(b) = self.blueprint(&class) {
+            add(&b.source.properties);
+            class = b.parent.clone();
+        }
+        for function in &bp.source.functions {
+            add(&function.properties);
+        }
+        names.extend(bp.source.components.iter().map(|c| c.name.clone()));
+        fn widgets(w: &loom_cooked::Widget, names: &mut HashSet<String>) {
+            names.insert(w.name.clone());
+            for slot in &w.slots {
+                widgets(&slot.content, names);
+            }
+        }
+        if let Some(root) = &bp.source.widget_tree {
+            widgets(root, &mut names);
+        }
+        let previous = self.lifting.replace(Some(InScope { names, native: class }));
+        let out = f();
+        self.lifting.replace(previous);
+        out
+    }
+
     /// A type as a source writes it, its names in backticks where they need them.
     pub fn type_name(&self, ty: &PropTy) -> Result<String> {
         Ok(match ty {
@@ -334,6 +462,7 @@ impl<'a> Program<'a> {
             PropTy::Int => "int".into(),
             PropTy::Int64 => "int64".into(),
             PropTy::Float => "float".into(),
+            PropTy::Float32 => "float32".into(),
             PropTy::Str => "string".into(),
             PropTy::Name => "name".into(),
             PropTy::Text => "text".into(),
@@ -351,80 +480,369 @@ impl<'a> Program<'a> {
         })
     }
 
+    /// The defaults a function's source can write, by cooked name: those of its last inputs, as
+    /// far back as each has one, since a source gives a default only to an input after which
+    /// every input has one. Outputs and the world context, which a source doesn't give, don't
+    /// count.
+    pub fn param_defaults(&self, f: &Function) -> Result<HashMap<String, Expr>> {
+        let mut defaults = HashMap::new();
+        for p in f.params.iter().rev().filter(|p| !p.ret && p.dir != Dir::Out && p.cooked != "__WorldContext") {
+            let Some(value) = &p.default else { break };
+            let value = match self.literal(&p.ty, value).with_context(|| format!("parameter {}'s default", p.cooked))? {
+                Some(v) => v,
+                None => self.zero(&p.ty)?,
+            };
+            defaults.insert(p.cooked.clone(), value);
+        }
+        Ok(defaults)
+    }
+
     /// A value of a type as a literal, from the JSON of a class's defaults. None is the type's
     /// zero, which a variable need not be given.
     pub fn literal(&self, ty: &PropTy, v: &Value) -> Result<Option<Expr>> {
+        self.literal_as(ty, v, false)
+    }
+
+    /// A value a cooked object saves, as a literal. A cook saves only what differs from the
+    /// object's archetype, so a value at its zero is one the archetype does not have, and is
+    /// written: a widget's `RenderOpacity` 0, a button's `IsFocusable` false, a brush's margins at
+    /// 0. A struct's field at its zero is kept too, unless the struct's type does not have it, as
+    /// for a field only the editor has.
+    pub fn saved(&self, ty: &PropTy, v: &Value) -> Result<Option<Expr>> {
+        self.literal_as(ty, v, true)
+    }
+
+    fn literal_as(&self, ty: &PropTy, v: &Value, saved: bool) -> Result<Option<Expr>> {
         let e = |kind| Some(Expr { kind, span: Span::default() });
         Ok(match (ty, v) {
             (_, Value::Null) => None,
+            (PropTy::Struct(_), Value::Object(_)) | (PropTy::Array(_) | PropTy::Set(_), Value::Array(_)) | (PropTy::Map(..), Value::Array(_)) => self.container(ty, v, saved)?,
+            (PropTy::Bool, Value::Bool(false)) | (PropTy::Str | PropTy::Name, Value::String(_)) | (PropTy::Byte | PropTy::Int | PropTy::Int64 | PropTy::Float | PropTy::Float32, Value::Number(_))
+                if saved && self.literal_as(ty, v, false)?.is_none() =>
+            {
+                Some(self.zero(ty)?)
+            }
             // A zero is what a value starts as, so it need not be written.
             (PropTy::Bool, Value::Bool(false)) => None,
-            (PropTy::Int | PropTy::Int64 | PropTy::Float, Value::Number(n)) if n.as_f64() == Some(0.0) => None,
+            (PropTy::Byte | PropTy::Int | PropTy::Int64 | PropTy::Float | PropTy::Float32, Value::Number(n)) if n.as_f64() == Some(0.0) => None,
             (PropTy::Str | PropTy::Name, Value::String(s)) if s.is_empty() || (matches!(ty, PropTy::Name) && s == "None") => None,
             (PropTy::Bool, Value::Bool(b)) => e(ExprKind::Bool(*b)),
-            (PropTy::Int | PropTy::Int64, Value::Number(n)) => e(ExprKind::Int(n.as_i64().ok_or_else(|| refusal!(Unexpected, "{n} where a whole number should be"))?)),
-            (PropTy::Float, Value::Number(n)) => e(ExprKind::Float(n.as_f64().unwrap_or(0.0))),
+            (PropTy::Byte | PropTy::Int | PropTy::Int64, Value::Number(n)) => e(ExprKind::Int(n.as_i64().ok_or_else(|| refusal!(Unexpected, "{n} where a whole number should be"))?)),
+            (PropTy::Float | PropTy::Float32, Value::Number(n)) => e(ExprKind::Float(n.as_f64().unwrap_or(0.0))),
             (PropTy::Str | PropTy::Name, Value::String(s)) => e(ExprKind::Str(s.clone())),
-            (PropTy::Text, Value::Object(_)) => {
-                let s = str_of(v, "SourceString")
-                    .or_else(|| str_of(v, "CultureInvariantString"))
-                    .or_else(|| v.pointer("/TextHistory/SourceString").and_then(Value::as_str))
-                    .ok_or_else(|| refusal!(NotYet, "a text whose string is kept another way: {v}"))?;
-                e(ExprKind::Str(s.to_string()))
+            // A text no language translates is its source string.
+            (PropTy::Text, Value::String(s)) => e(ExprKind::Str(s.clone())),
+            (PropTy::Text, Value::Object(_)) => match loom_cooked::Text::deserialize(v) {
+                Ok(text) => e(text_expr(&text)),
+                Err(err) => unexpected!("{v} where a text should be: {err}"),
+            },
+            (PropTy::Enum(path), Value::String(s)) => e(self.enum_value(path, s)?.kind),
+            (PropTy::Object(_) | PropTy::Class(_) | PropTy::SoftObject(_) | PropTy::SoftClass(_), Value::String(s)) => {
+                if !s.starts_with('/') {
+                    unexpected!("{s} where an object's path should be");
+                }
+                e(ExprKind::Path(s.clone()))
             }
-            (PropTy::Enum(path), Value::String(s)) => e(self.enum_value(path, s.rsplit("::").next().unwrap_or(s))?.kind),
-            (PropTy::Object(_) | PropTy::Class(_) | PropTy::SoftObject(_) | PropTy::SoftClass(_), Value::Object(_)) => {
-                let r = Ref::of(v)?;
-                e(ExprKind::Path(r.path()))
-            }
-            (PropTy::SoftObject(_) | PropTy::SoftClass(_), Value::String(s)) if s.is_empty() => None,
+            // A struct the engine reads from text of its own, with no fields the types show, such
+            // as a movie scene's frame range, is that text.
+            (PropTy::Struct(path), Value::String(s)) if self.db.field_order(path).is_some_and(<[String]>::is_empty) => e(ExprKind::Str(s.clone())),
+            (ty, v) => not_yet!("a default of {}: {v}", self.type_name(ty).unwrap_or_else(|_| format!("{ty:?}"))),
+        })
+    }
+
+    /// A struct, array, set or map value as a literal; `saved` as for `saved`.
+    fn container(&self, ty: &PropTy, v: &Value, saved: bool) -> Result<Option<Expr>> {
+        let e = |kind| Some(Expr { kind, span: Span::default() });
+        Ok(match (ty, v) {
             (PropTy::Struct(path), Value::Object(fields)) => {
                 let mut made = Vec::new();
                 for (cooked, value) in fields {
-                    // CUE4Parse writes a colour's hex beside its components, which say it all.
-                    if cooked == "Hex" && matches!(short(path), "LinearColor" | "Color") {
-                        continue;
-                    }
                     // A field at its zero is as the struct starts, so it is not written, even
-                    // one only the editor has.
-                    if is_zero(value) {
+                    // one only the editor has. So is a fixed-size field whose every item is.
+                    if is_zero(value) && (!saved || self.struct_field(path, cooked).is_err()) {
                         continue;
                     }
+                    // A fixed-size field's items, each left off or null at its zero, padded to
+                    // its size. Every item at its zero is the field's zero.
+                    let dim = if self.user_struct(path).is_none() { self.db.field_dim(path, &self.field_spelling(path, cooked)) } else { None };
+                    let padded;
+                    let value = match (dim, value) {
+                        (Some(dim), Value::Array(items)) => {
+                            if items.len() > dim {
+                                unexpected!("{} items for {}'s {cooked}, which holds {dim}", items.len(), short(path));
+                            }
+                            if items.iter().all(is_zero) {
+                                continue;
+                            }
+                            let mut items = items.clone();
+                            items.resize(dim, Value::Null);
+                            padded = Value::Array(items);
+                            &padded
+                        }
+                        _ => value,
+                    };
                     let (name, fty) = self.struct_field(path, cooked)?;
-                    if let Some(lit) = self.literal(&fty, value)? {
+                    if let Some(lit) = self.literal_as(&fty, value, saved)? {
                         made.push((name, lit));
                     }
                 }
                 // Every field at its zero is the struct's zero.
                 let name = self.struct_name(path)?;
-                if made.is_empty() { None } else { e(ExprKind::Make(name, made)) }
+                if made.is_empty() && !saved { None } else { e(self.made(path, name, made)) }
             }
             (PropTy::Array(inner) | PropTy::Set(inner), Value::Array(items)) => {
                 if items.is_empty() {
-                    return Ok(None);
+                    return Ok(if saved { Some(self.zero(ty)?) } else { None });
                 }
                 let mut out = Vec::new();
                 for item in items {
-                    out.push(self.literal(inner, item)?.map_or_else(|| self.zero(inner), Ok)?);
+                    out.push(self.literal_as(inner, item, saved)?.map_or_else(|| self.zero(inner), Ok)?);
                 }
                 e(ExprKind::ArrayLiteral(out))
             }
             (PropTy::Map(k, val), Value::Array(entries)) => {
                 if entries.is_empty() {
-                    return Ok(None);
+                    return Ok(if saved { Some(self.zero(ty)?) } else { None });
                 }
                 let mut out = Vec::new();
                 for entry in entries {
-                    let key = entry.get("Key").ok_or_else(|| refusal!(Unexpected, "a map entry with no key"))?;
-                    let value = entry.get("Value").ok_or_else(|| refusal!(Unexpected, "a map entry with no value"))?;
+                    let Some([key, value]) = entry.as_array().map(Vec::as_slice) else {
+                        unexpected!("{entry} where a map's [key, value] pair should be")
+                    };
                     out.push((
-                        self.literal(k, key)?.map_or_else(|| self.zero(k), Ok)?,
-                        self.literal(val, value)?.map_or_else(|| self.zero(val), Ok)?,
+                        self.literal_as(k, key, saved)?.map_or_else(|| self.zero(k), Ok)?,
+                        self.literal_as(val, value, saved)?.map_or_else(|| self.zero(val), Ok)?,
                     ));
                 }
                 e(ExprKind::MapLiteral(out))
             }
-            (ty, v) => not_yet!("a default of {}: {v}", self.type_name(ty).unwrap_or_else(|_| format!("{ty:?}"))),
+            _ => unreachable!("container is given only a struct, array, set or map"),
+        })
+    }
+
+    /// The type of a variable the bytecode reads or sets: the input's own property where it gives
+    /// one, else the property its owner declares, among the program's assets or the project's
+    /// types.
+    pub fn variable_ty(&self, v: &loom_cooked::Variable) -> Result<PropTy> {
+        if let Some(p) = &v.property {
+            return PropTy::of(&p.ty);
+        }
+        let name = &v.name;
+        // A function's local or parameter, which only a function the input holds declares.
+        if let Some((class, function)) = v.owner.split_once(':') {
+            let declared = self.blueprint(class).and_then(|bp| bp.source.functions.iter().find(|f| f.name == function)).and_then(|f| f.properties.iter().find(|p| p.name == *name));
+            return match declared {
+                Some(p) => PropTy::of(&p.ty),
+                None => unexpected!("{function}'s {name}, which the input does not declare"),
+            };
+        }
+        if let Some(s) = self.user_struct(&v.owner) {
+            return s.fields.iter().find(|(c, _, _)| c == name).map(|(_, _, t)| t.clone()).ok_or_else(|| refusal!(Unexpected, "{name}, which {} does not have", s.name));
+        }
+        // A member of one of the program's Blueprints, or of their native ancestor.
+        let mut class = v.owner.clone();
+        while let Some(bp) = self.blueprint(&class) {
+            if let Some(p) = bp.source.properties.iter().find(|p| p.name == *name) {
+                return PropTy::of(&p.ty);
+            }
+            class = bp.parent.clone();
+        }
+        if let Some(ty) = self.db.editable_field(&class, &self.field_spelling(&class, name)) {
+            return PropTy::from_ty(&ty);
+        }
+        if let Some(p) = self.db.property(&class, name) {
+            return PropTy::from_ty(&p.ty);
+        }
+        missing!("{}'s {name}, which the project's types do not have", short(&v.owner))
+    }
+
+    /// Whether an object the bytecode names is a class: one of the program's Blueprints', one the
+    /// project's types have, a Blueprint's generated class, or an object of a C++ module that is
+    /// not a struct or an enum the project's types have, which can only be a class they lack.
+    pub fn is_class(&self, path: &str) -> bool {
+        let scope = TypeScope { folder: "", uses: &[] };
+        let object = super::input::object_name(path);
+        if self.blueprint(path).is_some() || matches!(self.db.class_in(path, true, &scope), Ok(Some(_))) {
+            return true;
+        }
+        if object.starts_with("Default__") {
+            return false;
+        }
+        if super::input::from_script(path) {
+            return !matches!(self.db.structure(path, &scope), Ok(Some(_))) && !matches!(self.db.enumeration(path, &scope), Ok(Some(_)));
+        }
+        object.ends_with("_C")
+    }
+
+    /// The fields a component's template sets, as literals, at their zero too (`saved`).
+    /// `what` names the component, for a message.
+    pub fn template_fields(&self, class: &str, template: &Values, what: &str) -> Result<Vec<(String, Expr)>> {
+        let mut fields = Vec::new();
+        for (field, value) in template {
+            if super::input::cook_only(field) {
+                continue;
+            }
+            if let Some(holder) = self.asset_fields_holder(class, field) {
+                let made = self.asset_fields(&holder, template, value).with_context(|| format!("{what}'s {field}"))?;
+                fields.push((field.clone(), made));
+                continue;
+            }
+            let (spelled, ty) = self.settable_spelled(class, field)?.ok_or_else(|| refusal!(Unexpected, "{what}'s {field}, which its class does not have"))?;
+            if let Some(lit) = self.saved(&ty, value).with_context(|| format!("{what}'s {field}"))? {
+                fields.push((spelled, lit));
+            }
+        }
+        Ok(fields)
+    }
+
+    /// The fields a component's template sets, as `template_fields` gives them, then each field
+    /// its default subobjects set, by its path through the field that holds the subobject,
+    /// `m_heatComponent.CenterHeat`.
+    pub fn component_fields(&self, package: &str, c: &loom_cooked::Component, what: &str) -> Result<Vec<(String, Expr)>> {
+        let (values, held) = self.subobject_values(package, c, what)?;
+        let mut fields = self.template_fields(&c.class, &values, what)?;
+        for (path, ty, value) in held {
+            if let Some(lit) = self.saved(&ty, value).with_context(|| format!("{what}'s {}", path.join(".")))? {
+                fields.push((path.join("."), lit));
+            }
+        }
+        Ok(fields)
+    }
+
+    /// A component's values without each field that holds one of its default subobjects, which
+    /// is the subobject the constructor gives it, and each field the subobjects set, by its path
+    /// through the field that holds it, with its type. `package` is the Blueprint's, which holds
+    /// the component.
+    pub fn subobject_values<'c>(&self, package: &str, c: &'c loom_cooked::Component, what: &str) -> Result<(Values, Vec<(Vec<String>, PropTy, &'c Value)>)> {
+        let mut values = c.values.clone();
+        let mut held = Vec::new();
+        for (field, sub) in &c.subobjects {
+            if let Some(value) = values.remove(field) {
+                if !own_subobject(package, &c.name, &value) {
+                    unexpected!("{what}'s {field} holds a default subobject, but is set to {value}, which is not one of the component's own");
+                }
+            }
+            let (spelled, ty) = self.settable_spelled(&c.class, field)?.ok_or_else(|| refusal!(Unexpected, "{what}'s {field}, which its class does not have"))?;
+            let PropTy::Object(class) = &ty else {
+                unexpected!("{what}'s {field} holds a default subobject, but is not an object");
+            };
+            for (f, value) in sub {
+                if super::input::cook_only(f) {
+                    continue;
+                }
+                let (sub_spelled, sub_ty) =
+                    self.settable_spelled(class, f)?.ok_or_else(|| refusal!(Unexpected, "{what}'s {field}.{f}, which {} does not have", short(class)))?;
+                held.push((vec![spelled.clone(), sub_spelled], sub_ty, value));
+            }
+        }
+        // Any other object of the component's own is one it made itself, which the input gives
+        // no values of, such as the body setup a dynamic mesh component makes when it loads.
+        if let Some((field, value)) = values.iter().find(|(_, v)| own_subobject(package, &c.name, v)) {
+            cannot!("{what}'s {field}, which holds {}, an object the component made itself but not as a default subobject", value.as_str().unwrap_or_default());
+        }
+        Ok((values, held))
+    }
+
+    /// A struct made with the fields given, as a source writes it. A key is written by its name,
+    /// as its pin holds it, since Blueprints can't set its field.
+    pub fn made(&self, path: &str, name: String, fields: Vec<(String, Expr)>) -> ExprKind {
+        if path == KEY {
+            if let [(field, Expr { kind: ExprKind::Str(key), .. })] = fields.as_slice() {
+                if field == "KeyName" {
+                    return ExprKind::Str(key.clone());
+                }
+            }
+        }
+        ExprKind::Make(name, fields)
+    }
+
+    /// The property that holds the asset a property's fields come from, when they come from one,
+    /// as a Niagara component's user parameters come from the system in its `Asset`.
+    fn asset_fields_holder(&self, class: &str, field: &str) -> Option<String> {
+        let mut class = class.to_string();
+        while let Some(bp) = self.blueprint(&class) {
+            if bp.source.properties.iter().any(|p| p.name == field) {
+                return None;
+            }
+            class = bp.parent.clone();
+        }
+        self.db.asset_fields_holder(&class, field)
+    }
+
+    /// A property whose fields come from the asset the template holds in `holder`, such as a
+    /// Niagara component's user parameters, as that asset's struct: `NS_Sparks(Rate: 2.5)`.
+    fn asset_fields(&self, holder: &str, template: &Values, value: &Value) -> Result<Expr> {
+        let e = |kind| Expr { kind, span: Span::default() };
+        let Some(Value::String(asset)) = template.get(holder) else {
+            unexpected!("fields with no {holder} to take them from");
+        };
+        let given: Vec<loom_cooked::AssetField> =
+            serde_json::from_value(value.clone()).map_err(|err| refusal!(Unexpected, "{value} where an asset's fields should be: {err}"))?;
+        let mut made = Vec::new();
+        for field in given {
+            // A Niagara parameter is kept in its namespace, and a component overrides only the
+            // user parameters, which a source names without it.
+            let name = field.name.strip_prefix("User.").unwrap_or(&field.name).to_string();
+            if field.ty.starts_with(DATA_INTERFACE) {
+                made.push((name, self.data_interface(&field.ty, &field.value).with_context(|| format!("{}'s {}", short(asset), field.name))?));
+                continue;
+            }
+            let ty = self.asset_field_type(&field.ty).with_context(|| format!("{}'s {}", short(asset), field.name))?;
+            let lit = match (&ty, &field.value) {
+                (PropTy::Enum(path), Value::Number(n)) => {
+                    let n = n.as_i64().ok_or_else(|| refusal!(Unexpected, "{n} where an enum's number should be"))?;
+                    self.enum_number(path, n)?
+                }
+                // Every field given is set, even to its zero, which the asset's own value may not be.
+                _ => match self.literal(&ty, &field.value).with_context(|| format!("{}'s {}", short(asset), field.name))? {
+                    Some(lit) => lit,
+                    None => self.zero(&ty)?,
+                },
+            };
+            made.push((name, lit));
+        }
+        // Written by the asset's own name, so the source parses and names the asset whether or not
+        // the types hold it yet. `loom check` refuses it until a build has loaded the asset, and
+        // the build's loop over missing types loads it.
+        let name = match self.db.structure(asset, &TypeScope { folder: "", uses: &[] }) {
+            Ok(Some(_)) => self.struct_name(asset)?,
+            _ => short(asset).to_string(),
+        };
+        Ok(e(ExprKind::Make(name, made)))
+    }
+
+    /// A data interface parameter's value, the object the component owns for it, as its class with
+    /// the fields it sets: `NiagaraDataInterfaceCurve(Curve: ...)`.
+    fn data_interface(&self, ty: &str, value: &Value) -> Result<Expr> {
+        let (Some(Value::String(class)), Some(Value::Object(values))) = (value.get("class"), value.get("values")) else {
+            cannot!("a data interface parameter given as {value}, where Loom's input gives the object's class and values");
+        };
+        if !self.is_subclass(class, ty) {
+            unexpected!("a data interface parameter of type {}, given a {}", short(ty), short(class));
+        }
+        // Its MergeId is the editor's identity for the object, which each new one is given.
+        let values: Values = values.clone().into_iter().filter(|(field, _)| field != "MergeId").collect();
+        let fields = self.template_fields(class, &values, &format!("the {}", short(class)))?;
+        let name = super::print::name(&self.class_name(class)?);
+        Ok(Expr { kind: ExprKind::Make(name, fields), span: Span::default() })
+    }
+
+    /// The type a source gives a field of an asset, from the asset's type for it, by path.
+    fn asset_field_type(&self, ty: &str) -> Result<PropTy> {
+        let core = |name: &str| PropTy::Struct(format!("/Script/CoreUObject.{name}"));
+        let scope = TypeScope { folder: "", uses: &[] };
+        Ok(match ty {
+            "/Script/Niagara.NiagaraFloat" => PropTy::Float,
+            "/Script/Niagara.NiagaraInt32" => PropTy::Int,
+            "/Script/Niagara.NiagaraBool" => PropTy::Bool,
+            "/Script/CoreUObject.Vector2f" => core("Vector2D"),
+            "/Script/CoreUObject.Vector3f" | "/Script/Niagara.NiagaraPosition" => core("Vector"),
+            "/Script/CoreUObject.Vector4f" => core("Vector4"),
+            "/Script/CoreUObject.Quat4f" => core("Quat"),
+            "/Script/CoreUObject.LinearColor" => core("LinearColor"),
+            t if matches!(self.db.enumeration(t, &scope), Ok(Some(_))) || self.user_enum(t).is_some() => PropTy::Enum(t.to_string()),
+            t if matches!(self.db.class_in(t, true, &scope), Ok(Some(_))) => PropTy::Object(t.to_string()),
+            t => not_yet!("a parameter of type {t}"),
         })
     }
 
@@ -433,7 +851,7 @@ impl<'a> Program<'a> {
         let kind = match ty {
             PropTy::Bool => ExprKind::Bool(false),
             PropTy::Int | PropTy::Int64 | PropTy::Byte => ExprKind::Int(0),
-            PropTy::Float => ExprKind::Float(0.0),
+            PropTy::Float | PropTy::Float32 => ExprKind::Float(0.0),
             PropTy::Str | PropTy::Name | PropTy::Text => ExprKind::Str(String::new()),
             PropTy::Object(_) | PropTy::Class(_) | PropTy::SoftObject(_) | PropTy::SoftClass(_) | PropTy::Interface(_) => ExprKind::Null,
             PropTy::Enum(path) => ExprKind::Call(self.enum_name(path)?, vec![Expr { kind: ExprKind::Int(0), span: Span::default() }], false),
@@ -445,7 +863,26 @@ impl<'a> Program<'a> {
         Ok(Expr { kind, span: Span::default() })
     }
 
-    /// `Enum.Value`, for a value named as cooked.
+    /// The ways a type's zero is written: an enum's as its first value too, a name's as `None`,
+    /// and a float's as an int.
+    pub fn written_zeros(&self, ty: &PropTy) -> Vec<Expr> {
+        let e = |kind| Expr { kind, span: Span::default() };
+        let mut zeros: Vec<Expr> = self.zero(ty).into_iter().collect();
+        match ty {
+            PropTy::Enum(path) => zeros.extend(self.enum_number(path, 0)),
+            PropTy::Name => zeros.push(e(ExprKind::Str("None".into()))),
+            PropTy::Float | PropTy::Float32 => zeros.push(e(ExprKind::Int(0))),
+            _ => {}
+        }
+        zeros
+    }
+
+    /// Whether a value is its type's zero, as it is written.
+    pub fn is_zero(&self, ty: &PropTy, value: &Expr) -> bool {
+        self.written_zeros(ty).iter().any(|z| super::loops::same(z, value))
+    }
+
+    /// `Enum.Value`, for a value named as the input names it, without the enum's name.
     pub fn enum_value(&self, path: &str, cooked: &str) -> Result<Expr> {
         let e = |kind| Expr { kind, span: Span::default() };
         let enum_name = self.enum_name(path)?;
@@ -494,8 +931,21 @@ impl<'a> Program<'a> {
                 .map(|(_, n, t)| (n.clone(), t.clone()))
                 .ok_or_else(|| refusal!(Unexpected, "{cooked}, which {} does not have", s.name));
         }
-        let ty = self.db.editable_field(path, cooked).ok_or_else(|| refusal!(Unexpected, "{cooked}, which {} does not have", short(path)))?;
-        Ok((cooked.to_string(), PropTy::from_ty(&ty)?))
+        // A field's name is an FName, which the engine compares without case: a cook may spell it
+        // as the game first did, `points`, where the editor's types have `Points`.
+        let spelled = self.field_spelling(path, cooked);
+        let ty = self.db.editable_field(path, &spelled).ok_or_else(|| refusal!(Unexpected, "{cooked}, which {} does not have", short(path)))?;
+        Ok((spelled, PropTy::from_ty(&ty)?))
+    }
+
+    /// A struct's fields' names in loom, in the order they are declared, whatever their types:
+    /// what reads a field by name needs no more, even where a field's type is one loom cannot write.
+    pub fn struct_field_names(&self, path: &str) -> Result<Vec<String>> {
+        if let Some(s) = self.user_struct(path) {
+            return Ok(s.fields.iter().map(|(_, n, _)| n.clone()).collect());
+        }
+        self.struct_name(path)?;
+        Ok(self.db.field_order(path).ok_or_else(|| refusal!(Unexpected, "{path} where a struct should be"))?.to_vec())
     }
 
     /// A struct's fields' names in loom and types, in the order its compiled constants give them.
@@ -516,6 +966,40 @@ impl<'a> Program<'a> {
     }
 }
 
+/// An event bound to a dispatcher of one of a class's components or widgets: the component's or
+/// widget's variable, the dispatcher, and the stub the dispatcher calls.
+#[derive(Debug, Clone)]
+pub struct ComponentBinding {
+    pub component: String,
+    pub dispatcher: String,
+    pub function: String,
+}
+
+/// The events a class binds to its components' or widgets' dispatchers, as its
+/// `ComponentDelegateBinding` holds them.
+/// The events a class binds to its components' or widgets' dispatchers whose stubs are their
+/// handlers: those Loom's build did not build into a function of its own, which is the handler
+/// then, the stub only calling it.
+pub fn bound_stubs(source: &loom_cooked::Blueprint) -> Result<Vec<ComponentBinding>> {
+    let mut bound = component_bindings(&source.dynamic_bindings)?;
+    bound.retain(|b| !source.functions.iter().any(|f| f.name == crate::built::bound_function(&b.component, &b.dispatcher)));
+    Ok(bound)
+}
+
+pub fn component_bindings(bindings: &[loom_cooked::DynamicBinding]) -> Result<Vec<ComponentBinding>> {
+    let mut out = Vec::new();
+    for binding in bindings.iter().filter(|b| b.class == "/Script/Engine.ComponentDelegateBinding") {
+        let Some(Value::Array(entries)) = binding.values.get("ComponentDelegateBindings") else {
+            unexpected!("a ComponentDelegateBinding with no ComponentDelegateBindings");
+        };
+        for entry in entries {
+            let field = |name: &str| entry.get(name).and_then(Value::as_str).map(String::from).ok_or_else(|| refusal!(Unexpected, "a component delegate binding with no {name}"));
+            out.push(ComponentBinding { component: field("ComponentPropertyName")?, dispatcher: field("DelegatePropertyName")?, function: field("FunctionNameToBind")? });
+        }
+    }
+    Ok(out)
+}
+
 /// A function a call reaches.
 #[derive(Debug, Clone)]
 pub enum Callee {
@@ -525,12 +1009,15 @@ pub enum Callee {
 
 impl PropTy {
     pub fn from_ty(ty: &crate::types::Ty) -> Result<PropTy> {
-        use crate::types::Ty;
+        use crate::types::{Ty, Width};
         Ok(match ty {
             Ty::Bool => PropTy::Bool,
             Ty::Byte => PropTy::Byte,
             Ty::Int => PropTy::Int,
             Ty::Int64 => PropTy::Int64,
+            // Lifted as the Blueprint integer that holds it.
+            Ty::Sized(Width::Int8 | Width::Int16 | Width::UInt16) => PropTy::Int,
+            Ty::Sized(Width::UInt32 | Width::UInt64) => PropTy::Int64,
             Ty::Float => PropTy::Float,
             Ty::Str => PropTy::Str,
             Ty::Name => PropTy::Name,
@@ -547,6 +1034,8 @@ impl PropTy {
             Ty::Interface(p) => PropTy::Interface(p.clone()),
             Ty::Delegate(_) => PropTy::Delegate,
             Ty::Null | Ty::Record(_) => unexpected!("{ty} as a property's type"),
+            // Only a template's field can be one, which `template_fields` reads itself.
+            Ty::AssetFields(_) => unexpected!("{ty} where a value of its own type should be"),
         })
     }
 
@@ -557,68 +1046,68 @@ impl PropTy {
     }
 }
 
-fn read_function(f: &Value) -> Result<Function> {
-    let flags = str_of(f, "FunctionFlags").unwrap_or("");
-    let flag = |x: &str| flags.split('|').any(|f| f.trim() == x);
+fn read_function(f: &loom_cooked::Function) -> Result<Function> {
+    use loom_cooked::Param as Passed;
     let mut params = Vec::new();
-    for p in f.get("ChildProperties").and_then(Value::as_array).into_iter().flatten() {
+    for p in &f.properties {
         let prop = Prop::of(p)?;
-        if !prop.has("Parm") {
-            continue;
-        }
-        let dir = if prop.has("ReturnParm") || (prop.has("OutParm") && !prop.has("ReferenceParm")) {
-            Dir::Out
-        } else if prop.has("ReferenceParm") {
-            Dir::Ref
-        } else {
-            Dir::In
+        let Some(passed) = prop.param else { continue };
+        let dir = match passed {
+            Passed::In => Dir::In,
+            Passed::Ref => Dir::Ref,
+            Passed::Out | Passed::Return => Dir::Out,
         };
-        let ret = prop.has("ReturnParm");
-        params.push(Param { name: own_name(&prop.name)?, cooked: prop.name, ty: prop.ty, dir, ret });
+        if p.constant && dir != Dir::Ref {
+            unexpected!("{}'s parameter {} is const but not passed by reference", f.name, p.name);
+        }
+        let ret = passed == Passed::Return;
+        let default = if dir == Dir::In { p.default.clone() } else { None };
+        params.push(Param { name: own_name(&prop.name)?, cooked: prop.name, ty: prop.ty, dir, constant: p.constant, ret, default });
     }
     let stub = read_stub(f)?;
     Ok(Function {
-        name: own_name(str_of(f, "Name").unwrap_or_default())?,
+        // The function loom's build compiles an `on` handler into, which the lifter reads back
+        // as the handler.
+        name: if super::loom_built::keeps_name(&f.name) { f.name.clone() } else { own_name(&f.name)? },
         params,
-        pure: flag("FUNC_BlueprintPure"),
-        is_static: flag("FUNC_Static"),
-        access: if flag("FUNC_Private") {
-            Some("private")
-        } else if flag("FUNC_Protected") && !flag("FUNC_Event") {
-            Some("protected")
-        } else {
-            None
+        pure: f.pure,
+        constant: f.constant,
+        is_static: f.is_static,
+        access: match f.access {
+            Some(loom_cooked::Access::Private) => Some("private"),
+            Some(loom_cooked::Access::Protected) if !f.event => Some("protected"),
+            _ => None,
         },
         stub,
-        overrides: f.get("SuperStruct").is_some_and(|s| !s.is_null()),
+        overrides: f.overrides,
     })
 }
 
 /// An event's stub: parameters copied into the event graph's variables, then a call of the graph
 /// at the event's entry point, then the end.
-fn read_stub(f: &Value) -> Result<Option<Stub>> {
-    let Some(code) = f.get("ScriptBytecode").and_then(Value::as_array) else { return Ok(None) };
+fn read_stub(f: &loom_cooked::Function) -> Result<Option<Stub>> {
+    let Some(code) = &f.bytecode else { return Ok(None) };
     let mut copies = Vec::new();
     for s in code {
-        match str_of(s, "Token") {
-            Some("EX_LetValueOnPersistentFrame") => {
-                let dest = s.pointer("/DestinationProperty/Property/Name").and_then(Value::as_str);
-                let src = s.pointer("/AssignmentExpression/Variable/Property/Name").and_then(Value::as_str);
-                match (dest, src) {
-                    (Some(d), Some(p)) => copies.push((d.to_string(), p.to_string())),
-                    _ => return Ok(None),
+        match &s.expr {
+            Cooked::LetOnPersistentFrame { variable, value } => match value.as_ref() {
+                Cooked::Local { variable: param } | Cooked::LocalOut { variable: param } | Cooked::Instance { variable: param } | Cooked::Default { variable: param } => {
+                    copies.push((variable.name.clone(), param.name.clone()))
                 }
-            }
-            Some("EX_LocalFinalFunction" | "EX_FinalFunction") => {
-                let (_, name) = Ref::of(s.get("Function").unwrap_or(&Value::Null))?.function()?;
+                _ => return Ok(None),
+            },
+            Cooked::Call { function, args } => {
+                let (_, name) = split_function(function)?;
                 if !name.starts_with("ExecuteUbergraph_") {
                     return Ok(None);
                 }
-                let entry = s
-                    .pointer("/Parameters/0/Value")
-                    .and_then(Value::as_u64)
-                    .ok_or_else(|| refusal!(Unexpected, "a call of the event graph with no entry point"))?;
-                return Ok(Some(Stub { entry: entry as usize, copies }));
+                let entry = match args.first() {
+                    Some(Cooked::Int { value }) => usize::try_from(*value).ok(),
+                    Some(Cooked::SkipOffset { to }) => Some(*to as usize),
+                    _ => None,
+                };
+                let entry = entry.ok_or_else(|| refusal!(Unexpected, "a call of the event graph with no entry point"))?;
+                return Ok(Some(Stub { entry, copies }));
             }
             _ => return Ok(None),
         }
@@ -656,6 +1145,20 @@ pub fn own_name(name: &str) -> Result<String> {
     Ok(name.to_string())
 }
 
+/// A text as a source writes it, as the engine writes one in text: a localized text by its
+/// namespace, key and source, `nsloctext(...)`, one from a string table by the table and key,
+/// `loctable(...)`, and one with no key, which no language translates, by its source string.
+pub(super) fn text_expr(text: &loom_cooked::Text) -> ExprKind {
+    let s = |v: &str| Expr { kind: ExprKind::Str(v.to_string()), span: Span::default() };
+    match text {
+        loom_cooked::Text::Localized { source, key: None, .. } => ExprKind::Str(source.clone()),
+        loom_cooked::Text::Localized { source, key: Some(key), namespace } => {
+            ExprKind::Call("nsloctext".into(), vec![s(namespace.as_deref().unwrap_or("")), s(key), s(source)], false)
+        }
+        loom_cooked::Text::Table { table, key } => ExprKind::Call("loctable".into(), vec![s(table), s(key)], false),
+    }
+}
+
 /// A name the lifter makes up, for one of the compiler's locals, from words: letters, digits and
 /// underscores, not starting with a digit, and not a reserved word. `Get Localized Option` is
 /// `GetLocalizedOption`.
@@ -680,6 +1183,18 @@ pub fn invented(name: &str) -> String {
         out.push('_');
     }
     out
+}
+
+/// Whether a value is the path of an object inside a component of a Blueprint of `package`: the
+/// component's own template's, `...:Name_GEN_VARIABLE.Sub`, an Add Component node's,
+/// `...:Name.Sub`, or the class default object's, `...Default__X_C:Name.Sub`.
+fn own_subobject(package: &str, component: &str, value: &Value) -> bool {
+    value
+        .as_str()
+        .filter(|s| s.starts_with(&format!("{package}.")))
+        .and_then(|s| s.rsplit_once(':'))
+        .and_then(|(_, inner)| inner.rsplit_once('.'))
+        .is_some_and(|(outer, _)| outer == component || outer.strip_suffix("_GEN_VARIABLE") == Some(component))
 }
 
 #[cfg(test)]

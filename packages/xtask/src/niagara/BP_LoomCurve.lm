@@ -1,0 +1,3 @@
+blueprint BP_LoomCurve : Actor at /Game/Loom/Niagara/BP_LoomCurve
+
+component Fx: NiagaraComponent(Asset: /Game/Loom/Niagara/NS_LoomCurve.NS_LoomCurve, TemplateParameterOverrides: NS_LoomCurve(Curve: NiagaraDataInterfaceCurve(bUseLUT: false)))

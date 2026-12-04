@@ -1,12 +1,12 @@
 [workspace]
 members = ["packages/*"]
 # What Loom ships; xtask is only for working on it.
-default-members = ["packages/loom", "packages/loom-cli", "packages/loom-mcp"]
+default-members = ["packages/loom", "packages/loom-cooked", "packages/loom-cli", "packages/loom-mcp"]
 resolver = "3"
 
 # One version for every package: the version a release is named after.
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Zlib"
 
@@ -14,6 +14,7 @@ license = "Zlib"
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
 loom = { path = "packages/loom" }
+loom-cooked = { path = "packages/loom-cooked" }
 lsp-server = "0.10.0"
 lsp-types = "0.95.1"
 rmcp = { version = "3.4.1", features = ["server", "transport-io", "macros"] }

@@ -1,6 +1,6 @@
 ---
 title: Built-ins
-description: The plain types, conversions, functions, methods and operators Loom gives.
+description: Built-in types, conversions, functions, methods and operators.
 sidebar:
   order: 10
 tableOfContents:
@@ -37,6 +37,7 @@ var Stock: map<string, int>
 | `int` | A 32-bit whole number. |
 | `int64` | A 64-bit whole number. |
 | `float` | A number with a fraction, held as a double, as Blueprint floats are. |
+| `float32` | A number with a fraction, held as a 32-bit float, as many of the engine's are. It is a `float` in every expression; only the variable, parameter or return value declared `float32` is held in 32 bits. |
 | `string` | Text to work with. |
 | `name` | An identifier, such as a tag, compared quickly. |
 | `text` | Text to show a player. |
@@ -103,11 +104,31 @@ fn F() -> text {
 }
 ```
 
+### nsloctext
+
+`nsloctext(namespace, key, source) -> text`
+
+A localized `text`: its source string, and the namespace and key a translation finds it by, as Unreal's `NSLOCTEXT` gives one and as the editor's localization options on a text set. A string written where a `text` goes is a text no language translates. Each part is written out.
+
+```loom
+var Greeting: text = nsloctext("Menu", "Greeting", "Hello")
+```
+
+### loctable
+
+`loctable(table, key) -> text`
+
+The `text` of a string table's entry, by the table's id and the entry's key, as Unreal's `LOCTABLE` gives one. Each part is written out.
+
+```loom
+var Heading: text = loctable("/Game/UI/ST_Menu.ST_Menu", "Heading")
+```
+
 ### cast
 
-`cast(value, Class or Interface) -> Class or Interface`
+`cast(value, class) -> the value as class`
 
-The object if it is of the class, and `none` otherwise. With a `class<T>`, the class if it is the class or a subclass of it, and `none` otherwise.
+The object if it is of the class, and `none` otherwise. With a `class<T>`, the class if it is the class or a subclass of it, and `none` otherwise. The class may be an interface.
 
 With an interface, the object as that interface, or `none` if it doesn't implement it. Call the interface's functions on the result, as [Calls through an interface](/reference/expressions/#calls-through-an-interface) shows.
 
@@ -117,42 +138,104 @@ fn F(thing: Object) -> Actor {
 }
 ```
 
-### implements
-
-`implements(value, Interface) -> bool`
-
-Whether the object implements the interface, itself or through its parents. `false` for `none`.
-
-```loom
-fn F() -> bool {
-    return implements(Target, MovieSceneEasingFunction)
-}
-```
-
 ### create_widget
 
-`create_widget(Class) -> Class`
+`create_widget(class, [owning_player], name: value...) -> a widget of class`
 
-A new widget of a widget Blueprint's class.
+A new widget of a widget Blueprint's class, owned by `owning_player`, a `PlayerController`, which may be left out for a widget no player owns. A property the class exposes on spawn is given by name after these, as `Name: value`, on the pin the Create Widget node has for it.
 
 ```loom
 blueprint WBP_Panel : UserWidget at /Game/UI/WBP_Panel
 
-fn Another() {
+fn Another(player: PlayerController) {
     let panel = create_widget(WBP_Panel)
     panel.AddToViewport(0)
+    let owned = create_widget(WBP_Panel, player)
+    owned.AddToViewport(1)
+}
+```
+
+### create_drag_drop
+
+`create_drag_drop(class, name: value...) -> an operation of class`
+
+A new drag and drop operation of a `DragDropOperation` class, as the Create Drag Drop Operation node makes one. Each property the class exposes on spawn, such as the operation's own `DefaultDragVisual`, `Payload`, `Pivot`, `Offset` and `Tag`, is given by name, as `Name: value`, on the pin the node has for it.
+
+```loom
+fn Lift(shown: Widget) -> DragDropOperation {
+    return create_drag_drop(DragDropOperation, DefaultDragVisual: shown, Tag: "held")
+}
+```
+
+### add_component
+
+`[actor.]add_component(template, transform, [manual_attachment]) -> a component of template's class`
+
+A new component of the template's class on this actor, or on another as `actor.add_component(...)`, at the transform, relative to the actor. The template is the class, or the class with the fields it sets, as a `component` writes them, and this Blueprint holds it either way. The component is attached to the actor's root unless `manual_attachment`, the Add Component node's Manual Attachment, is `true`.
+
+```loom
+fn Grow() {
+    let added = add_component(SceneComponent(ComponentTags: ["grown"]), Transform(Location: Vector(X: 0.0, Y: 0.0, Z: 10.0), Rotation: Rotator(Pitch: 0.0, Yaw: 0.0, Roll: 0.0)))
+    added.SetVisibility(false, false)
+}
+```
+
+### format
+
+`format(pattern, name: value...) -> text`
+
+The pattern as `text`, with each `{name}` in it replaced by the value given as `name: value`, as the Format Text node has a pin for each name. Each name in the pattern takes one value, however often it appears, and in any order. The pattern must be written out, since the node's pins come from it. A value is an `int`, `int64`, `float`, `text`, `string`, `name`, `bool`, byte or object. A backtick before a brace, `` `{ ``, writes the brace.
+
+```loom
+var Score: int
+var Best: int
+
+fn Tally() -> text {
+    return format("{Score} of {Best}", Score: Score, Best: Best)
+}
+```
+
+### get_row
+
+`get_row(table, row_name, row) -> bool`
+
+Whether the data table has a row of that name, setting `row`, a variable of the table's row struct, to it when it has. As an `if`'s condition, the Get Data Table Row node's Row Found and Row Not Found go straight to the `if`'s sides.
+
+```loom
+var TagTable: DataTable
+var Row: GameplayTagTableRow
+
+fn Describe(tag: name) -> string {
+    if get_row(TagTable, tag, Row) {
+        return Row.DevComment
+    }
+    return ""
 }
 ```
 
 ### construct
 
-`construct(Class, outer) -> Class`
+`construct(class, outer) -> an object of class`
 
 A new object of the class, held by `outer`, which it lives as long as. Not for an actor, which is spawned, or a widget Blueprint, which `create_widget` makes.
 
 ```loom
 fn F(owner: Object) -> HorizontalBox {
     return construct(HorizontalBox, owner)
+}
+```
+
+### spawn
+
+`spawn(class, transform, [collision], [owner], [scale_method], name: value...) -> an actor of class`
+
+A new actor of the class, spawned at the transform, as the Spawn Actor from Class node does. `collision`, an `ESpawnActorCollisionHandlingMethod`, says what happens where it would collide, `owner` is the actor that owns it, and `scale_method`, an `ESpawnActorScaleMethod`, says how the transform's scale meets its root's. Each left out is as the node has it. A property the class exposes on spawn is given by name after these, as `Name: value`, on the pin the node has for it.
+
+```loom
+blueprint BP_Crate : Actor at /Game/Props/BP_Crate
+
+fn Drop(at: Transform) -> BP_Crate {
+    return spawn(BP_Crate, at, ESpawnActorCollisionHandlingMethod.AlwaysSpawn)
 }
 ```
 
@@ -168,7 +251,7 @@ var Strings: map<name, string> = include("strings.json")
 
 ### subsystem
 
-`subsystem(Class) -> Class`
+`subsystem(class) -> the subsystem of class`
 
 The engine's subsystem of the class, or in an editor Blueprint, the editor's.
 
@@ -178,9 +261,35 @@ fn F() -> bool {
 }
 ```
 
+### load
+
+`load(reference) -> what reference refers to`
+
+Loads what a soft reference refers to, waits until it has, and gives it: from a `soft<T>`, the object, and from a `soft<class<T>>`, the class, as a `class<T>`. It calls `KismetSystemLibrary.LoadAsset_Blocking`, or for a class, `LoadClassAsset_Blocking`.
+
+```loom
+fn F() -> class<Actor> {
+    return load(Spawns)
+}
+```
+
+### valid
+
+`valid(reference) -> bool`
+
+Whether a soft reference refers to anything. It calls `KismetSystemLibrary.IsValidSoftObjectReference`, or for a class, `IsValidSoftClassReference`.
+
+```loom
+fn F() -> bool {
+    return valid(Icon)
+}
+```
+
 ## Conversions
 
 What each conversion takes, and the Blueprint function it calls.
+
+`string()` gives a value to work with, such as to log or to use as a key, and `text()` a value to show a player, as Unreal's FString and FText are. So `string()` of an enum's value is its name, such as `E_Tool::Saw`, as `name()` is, and `text()` is its label, such as `Hand Saw`. Its number as a string is a call of the byte's conversion, `KismetStringLibrary.Conv_ByteToString(value)`.
 
 | Conversion | Of | Calls |
 | --- | --- | --- |
@@ -194,6 +303,9 @@ What each conversion takes, and the Blueprint function it calls.
 | `int()` | `string` | `KismetStringLibrary.Conv_StringToInt` |
 | `string()` | `string` | nothing: it is the value itself |
 | `string()` | `int` | `KismetStringLibrary.Conv_IntToString` |
+| `string()` | `int64` | `KismetStringLibrary.Conv_Int64ToString` |
+| `string()` | a byte | `KismetStringLibrary.Conv_ByteToString` |
+| `string()` | an enum | `KismetNodeHelperLibrary.GetEnumeratorName` (internal), then `KismetStringLibrary.Conv_NameToString` |
 | `string()` | `float` | `KismetStringLibrary.Conv_DoubleToString` |
 | `string()` | `bool` | `KismetStringLibrary.Conv_BoolToString` |
 | `string()` | `name` | `KismetStringLibrary.Conv_NameToString` |
@@ -204,8 +316,17 @@ What each conversion takes, and the Blueprint function it calls.
 | `string()` | `class<T>` | `KismetSystemLibrary.Conv_ClassToSoftClassReference` (internal), then `KismetSystemLibrary.Conv_SoftClassReferenceToString` |
 | `name()` | `name` | nothing: it is the value itself |
 | `name()` | `string` | `KismetStringLibrary.Conv_StringToName` |
+| `name()` | an enum | `KismetNodeHelperLibrary.GetEnumeratorName` (internal) |
 | `text()` | `text` | nothing: it is the value itself |
 | `text()` | `string` | `KismetTextLibrary.Conv_StringToText` |
+| `text()` | `int` | `KismetTextLibrary.Conv_IntToText` |
+| `text()` | `int64` | `KismetTextLibrary.Conv_Int64ToText` |
+| `text()` | `float` | `KismetTextLibrary.Conv_DoubleToText` |
+| `text()` | a byte | `KismetTextLibrary.Conv_ByteToText` |
+| `text()` | `bool` | `KismetTextLibrary.Conv_BoolToText` |
+| `text()` | `name` | `KismetTextLibrary.Conv_NameToText` |
+| `text()` | an object | `KismetTextLibrary.Conv_ObjectToText` |
+| `text()` | an enum | `KismetNodeHelperLibrary.GetEnumeratorUserFriendlyName` (internal), then `KismetTextLibrary.Conv_StringToText` |
 
 ```loom
 fn Examples() {
@@ -313,22 +434,6 @@ fn Examples() {
 }
 ```
 
-## Soft reference methods
-
-`load()` on a `soft<class<T>>` gives the class, as a `class<T>`.
-
-| Method | Gives | Does | Calls |
-| --- | --- | --- | --- |
-| `load()` | the object, or the class | Loads what it refers to, waits until it has, and gives it. | `LoadAsset_Blocking`, or for a class, `LoadClassAsset_Blocking` |
-| `valid()` | `bool` | Whether it refers to anything. Pure, so it cannot stand on its own. | `IsValidSoftObjectReference`, or for a class, `IsValidSoftClassReference` |
-
-```loom
-fn Examples() {
-    let spawned = Spawns.load()
-    let has_icon = Icon.valid()
-}
-```
-
 ## Operators
 
 From loosest to tightest. Parentheses group as usual.
@@ -358,6 +463,7 @@ Both sides of an operator have the same type, and what each operator takes is be
 | `==` | `name` | `bool` | `KismetMathLibrary.EqualEqual_NameName` |
 | `==` | a byte | `bool` | `KismetMathLibrary.EqualEqual_ByteByte` |
 | `==` | an object | `bool` | `KismetMathLibrary.EqualEqual_ObjectObject` |
+| `==` | `class<T>` | `bool` | `KismetMathLibrary.EqualEqual_ClassClass` |
 | `==` | an enum | `bool` | the editor's enum equality node |
 | `!=` | `int` | `bool` | `KismetMathLibrary.NotEqual_IntInt` |
 | `!=` | `float` | `bool` | `KismetMathLibrary.NotEqual_DoubleDouble` |
@@ -366,6 +472,7 @@ Both sides of an operator have the same type, and what each operator takes is be
 | `!=` | `name` | `bool` | `KismetMathLibrary.NotEqual_NameName` |
 | `!=` | a byte | `bool` | `KismetMathLibrary.NotEqual_ByteByte` |
 | `!=` | an object | `bool` | `KismetMathLibrary.NotEqual_ObjectObject` |
+| `!=` | `class<T>` | `bool` | `KismetMathLibrary.NotEqual_ClassClass` |
 | `!=` | an enum | `bool` | the editor's enum equality node |
 | `<` | `int` | `bool` | `KismetMathLibrary.Less_IntInt` |
 | `<` | `float` | `bool` | `KismetMathLibrary.Less_DoubleDouble` |

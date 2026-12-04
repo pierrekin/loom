@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "ops": [
+    {"op":"blueprint","path":"/Game/Loom/Examples/veiled/WBP_LoomVeiled","parent":"/Script/UMG.UserWidget","source":"examples/veiled/WBP_LoomVeiled.lm","widget":true,"canvas":"Loom_Canvas"},
+    {"op":"widget","name":"Veil","class":"/Script/UMG.CanvasPanel","fields":[{"name":"Visibility","value":"HitTestInvisible"}]},
+    {"op":"widget","name":"Row","class":"/Script/UMG.HorizontalBox","parent":"Veil","slot":[{"name":"LayoutData.Offsets.Bottom","value":"40"},{"name":"LayoutData.Offsets.Left","value":"10"},{"name":"LayoutData.Offsets.Right","value":"200"},{"name":"LayoutData.Offsets.Top","value":"20"}]},
+    {"op":"compile"},
+    {"op":"save"}
+  ]
+}

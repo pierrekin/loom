@@ -1,6 +1,7 @@
 //! The types the tests compile against without Unreal, in `tests/types/`: `small.json`, a few
 //! classes written for the tests, and `engine-<version>.json`, every class, struct and enum of the
-//! engine `tests/project` names, which `cargo xtask test-types` remakes from it.
+//! engine `tests/project` names, which `cargo xtask test-types` remakes from it. And that engine's
+//! node kinds, in `tests/inventory/engine-<version>.json`, which `cargo xtask inventory` lists.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -12,6 +13,25 @@ fn test_project_engine() -> String {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/project/LoomTests.uproject");
     let project: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     project["EngineAssociation"].as_str().expect("tests/project names its engine").to_string()
+}
+
+/// The node kinds of the engine `tests/project` names, as `cargo xtask inventory` listed them, read
+/// once. Fails when they're another engine's.
+pub fn inventory() -> &'static serde_json::Value {
+    static INVENTORY: OnceLock<serde_json::Value> = OnceLock::new();
+    INVENTORY.get_or_init(|| {
+        let engine = test_project_engine();
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/inventory/engine-{engine}.json"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}; make it with cargo xtask inventory", path.display()));
+        let inventory: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let listed = inventory["engine"].as_str().unwrap_or("no engine");
+        assert!(
+            listed.starts_with(&format!("{engine}.")),
+            "{} lists {listed}'s nodes, and tests/project names {engine}. Remake it with cargo xtask inventory",
+            path.display()
+        );
+        inventory
+    })
 }
 
 pub fn engine_path() -> PathBuf {

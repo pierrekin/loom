@@ -1,5 +1,5 @@
 {
-  "version": 0,
+  "version": 1,
   "ops": [
     {"op":"blueprint","path":"/Game/Loom/Examples/waits/BP_LoomWaits","parent":"/Script/Engine.Actor","source":"examples/waits/BP_LoomWaits.lm"},
     {"op":"variable","name":"Ticks","type":"int","default":"0"},
@@ -28,7 +28,7 @@
     {"op":"node","graph":"EventGraph","id":"Loom_On_ReceiveTick/pure10","kind":"call","function":"/Script/Engine.KismetMathLibrary:Greater_DoubleDouble"},
     {"op":"link","from":"Loom_On_ReceiveTick/event1.DeltaSeconds","to":"Loom_On_ReceiveTick/pure10.A"},
     {"op":"default","pin":"Loom_On_ReceiveTick/pure10.B","value":"1"},
-    {"op":"node","graph":"EventGraph","id":"Loom_On_ReceiveTick/if11","kind":"branch"},
+    {"op":"node","graph":"EventGraph","id":"Loom_On_ReceiveTick/if11","kind":"generic","class":"/Script/BlueprintGraph.K2Node_IfThenElse"},
     {"op":"link","from":"Loom_On_ReceiveTick/set9.then","to":"Loom_On_ReceiveTick/if11.execute"},
     {"op":"link","from":"Loom_On_ReceiveTick/pure10.ReturnValue","to":"Loom_On_ReceiveTick/if11.Condition"},
     {"op":"node","graph":"EventGraph","id":"Loom_On_ReceiveTick/call12","kind":"call","function":"/Script/Engine.KismetSystemLibrary:Delay"},

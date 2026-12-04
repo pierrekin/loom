@@ -1,0 +1,6 @@
+blueprint BP_LoomAnswerer : Actor at /Game/Loom/Examples/answerer/BP_LoomAnswerer
+
+// Calls an event of BP_LoomAsker, which calls an event of this class.
+event Answer(asker: BP_LoomAsker, value: int) {
+    asker.Answered(value)
+}

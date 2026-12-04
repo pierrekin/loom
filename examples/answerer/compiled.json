@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "ops": [
+    {"op":"blueprint","path":"/Game/Loom/Examples/answerer/BP_LoomAnswerer","parent":"/Script/Engine.Actor","source":"examples/answerer/BP_LoomAnswerer.lm"},
+    {"op":"node","graph":"EventGraph","id":"Answer/event1","kind":"custom_event","name":"Answer","params":[{"name":"asker","type":"object:/Game/Loom/Examples/asker/BP_LoomAsker.BP_LoomAsker_C"},{"name":"value","type":"int"}]},
+    {"op":"node","graph":"EventGraph","id":"Answer/call2","kind":"call","function":"/Game/Loom/Examples/asker/BP_LoomAsker.BP_LoomAsker_C:Answered"},
+    {"op":"link","from":"Answer/event1.then","to":"Answer/call2.execute"},
+    {"op":"link","from":"Answer/event1.asker","to":"Answer/call2.self"},
+    {"op":"link","from":"Answer/event1.value","to":"Answer/call2.value"},
+    {"op":"compile"},
+    {"op":"save"}
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "blueprint": "/Game/Loom/Examples/constructed/BP_LoomConstructed",
+  "world": true,
+  "cases": [
+    {"name": "the construction script runs once as the actor is made", "call": "Total", "expect": {"return": "1"}}
+  ]
+}
