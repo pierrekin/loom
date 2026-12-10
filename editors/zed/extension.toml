@@ -10,7 +10,7 @@ repository = "https://github.com/pierrekin/loom"
 # repository at that commit and builds the grammar itself.
 [grammars.loom]
 repository = "https://github.com/pierrekin/loom"
-rev = "8410122b7ca767afe756a89a0fe625486efc5597"
+rev = "ea72c301c539b7232c7250e0f2b2524a88510eea"
 path = "tree-sitter-loom"
 
 # `loom lsp`, from the plugin in the project's Plugins, so that it is always the compiler the
