@@ -7,6 +7,7 @@
 #include "HAL/PlatformProcess.h"
 #include "LoomApplier.h"
 #include "LoomBuild.h"
+#include "LoomConfig.h"
 #include "LoomCooked.h"
 #include "LoomTypes.h"
 #include "Misc/FileHelper.h"
@@ -19,19 +20,6 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogLoomConvert, Log, All);
 
-namespace LoomConverting
-{
-	/** The source beside an asset, relative to the project: /Game/X/BP_X is Content/X/BP_X.lm. */
-	FString SourceOf(const FString& Package)
-	{
-		if (!Package.StartsWith(TEXT("/Game/")))
-		{
-			return FString();
-		}
-		return TEXT("Content/") + Package.RightChop(6) + TEXT(".lm");
-	}
-}
-
 bool FLoomConvert::Converts(const UClass* AssetClass)
 {
 	// An Animation Blueprint is a Blueprint, but its anim graph is not something loom writes.
@@ -41,7 +29,15 @@ bool FLoomConvert::Converts(const UClass* AssetClass)
 
 bool FLoomConvert::Converts(const UObject* Asset)
 {
-	return Asset && Converts(Asset->GetClass());
+	if (!Asset || !Converts(Asset->GetClass()))
+	{
+		return false;
+	}
+	if (const UBlueprint* Blueprint = Cast<UBlueprint>(Asset); Blueprint && Blueprint->BlueprintType == BPTYPE_MacroLibrary)
+	{
+		return false;
+	}
+	return true;
 }
 
 namespace
@@ -89,18 +85,25 @@ TSharedRef<FJsonObject> FLoomConvert::Run(const TArray<UObject*>& Assets)
 	};
 
 	const FString ProjectDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+	const FLoomConfig Config = FLoomConfig::Load();
 	TArray<UObject*> Taken;
 	for (UObject* Asset : Assets)
 	{
 		const FString Package = Asset->GetOutermost()->GetName();
-		const FString Source = LoomConverting::SourceOf(Package);
-		if (Source.IsEmpty())
+		FString Source;
+		FString RefusalKind;
+		FString RefusalReason;
+		if (!Config.SourceOf(Package, Source, RefusalKind, RefusalReason))
 		{
-			Refuse(Package, TEXT("not under /Game"), TEXT("since it isn't under /Game, the project's Content, where sources go"));
+			Refuse(Package, RefusalKind, RefusalReason);
 		}
 		else if (FPaths::FileExists(ProjectDir / Source))
 		{
 			Refuse(Package, TEXT("already converted"), FString::Printf(TEXT("since it is already a Loom %s (%s)"), Noun(Asset), *Source));
+		}
+		else if (const UBlueprint* Blueprint = Cast<UBlueprint>(Asset); Blueprint && Blueprint->BlueprintType == BPTYPE_MacroLibrary)
+		{
+			Refuse(Package, TEXT("not convertible"), TEXT("since Blueprint Macro Libraries cannot be converted"));
 		}
 		else if (!Converts(Asset))
 		{
@@ -143,6 +146,11 @@ TSharedRef<FJsonObject> FLoomConvert::Run(const TArray<UObject*>& Assets)
 
 	// Lift writes each source beside its asset, and says which it wrote and which it refused.
 	const FString Compiler = FLoomBuild::ProgramPath(TEXT("loom"));
+	if (!FPaths::FileExists(Compiler))
+	{
+		Errors.Add(FString::Printf(TEXT("the Loom compiler is missing from the plugin: no %s"), *Compiler));
+		return Finish();
+	}
 	int32 Code = -1;
 	FString Stdout;
 	FString Stderr;

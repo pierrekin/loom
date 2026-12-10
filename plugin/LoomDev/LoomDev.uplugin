@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "0.2.0",
+	"VersionName": "0.3.0",
 	"FriendlyName": "Loom Dev",
 	"Description": "Tools for working on Loom itself. Never released.",
 	"Category": "Editor",

@@ -8,7 +8,9 @@
 #include "HAL/PlatformApplicationMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "LoomBuild.h"
+#include "LoomConfig.h"
 #include "LoomConvert.h"
+#include "IMessageLogListing.h"
 #include "Logging/MessageLog.h"
 #include "MessageLogModule.h"
 #include "Misc/MessageDialog.h"
@@ -58,10 +60,16 @@ void FLoomEditorModule::StartupModule()
 	Style->Set("Loom.ConnectAgent", new FSlateVectorImageBrush(Style->RootToContentDir(TEXT("Starship/Common/plugins"), TEXT(".svg")), CoreStyleConstants::Icon16x16));
 	FSlateStyleRegistry::RegisterSlateStyle(*Style);
 
-	WatchedDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir());
 	FDirectoryWatcherModule& Watcher = FModuleManager::LoadModuleChecked<FDirectoryWatcherModule>(TEXT("DirectoryWatcher"));
-	Watcher.Get()->RegisterDirectoryChangedCallback_Handle(WatchedDir,
-		IDirectoryWatcher::FDirectoryChanged::CreateRaw(this, &FLoomEditorModule::OnContentChanged), WatchHandle);
+	for (const FString& Dir : FLoomConfig::Load().WatchDirs())
+	{
+		FDelegateHandle Handle;
+		if (Watcher.Get()->RegisterDirectoryChangedCallback_Handle(Dir,
+			IDirectoryWatcher::FDirectoryChanged::CreateRaw(this, &FLoomEditorModule::OnContentChanged), Handle))
+		{
+			WatchHandles.Emplace(Dir, Handle);
+		}
+	}
 
 	UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateLambda([this]
 	{
@@ -97,12 +105,19 @@ void FLoomEditorModule::StartupModule()
 
 void FLoomEditorModule::ShutdownModule()
 {
-	if (WatchHandle.IsValid())
+	if (!WatchHandles.IsEmpty())
 	{
 		if (FDirectoryWatcherModule* Watcher = FModuleManager::GetModulePtr<FDirectoryWatcherModule>(TEXT("DirectoryWatcher")))
 		{
-			Watcher->Get()->UnregisterDirectoryChangedCallback_Handle(WatchedDir, WatchHandle);
+			for (const TPair<FString, FDelegateHandle>& Pair : WatchHandles)
+			{
+				if (Pair.Value.IsValid())
+				{
+					Watcher->Get()->UnregisterDirectoryChangedCallback_Handle(Pair.Key, Pair.Value);
+				}
+			}
 		}
+		WatchHandles.Reset();
 	}
 	if (PendingBuild.IsValid())
 	{
@@ -142,7 +157,8 @@ TSharedRef<FJsonObject> FLoomEditorModule::BuildAndShow(bool bForce)
 	const TArray<TSharedPtr<FJsonValue>>& Errors = Report->GetArrayField(TEXT("errors"));
 	if (!Errors.IsEmpty())
 	{
-		Log.NewPage(LOCTEXT("Page", "Build"));
+		FMessageLogModule& MessageLog = FModuleManager::LoadModuleChecked<FMessageLogModule>(TEXT("MessageLog"));
+		MessageLog.GetLogListing(LogName)->ClearMessages();
 	}
 	for (const TSharedPtr<FJsonValue>& Value : Errors)
 	{
@@ -296,8 +312,9 @@ void FLoomEditorModule::ConvertAndShow(const TArray<FAssetData>& Assets)
 		}
 	}
 	const TSharedRef<FJsonObject> Report = FLoomConvert::Run(Loaded);
+	FMessageLogModule& MessageLog = FModuleManager::LoadModuleChecked<FMessageLogModule>(TEXT("MessageLog"));
+	MessageLog.GetLogListing(LogName)->ClearMessages();
 	FMessageLog Log(LogName);
-	Log.NewPage(LOCTEXT("ConvertPage", "Convert to Loom"));
 	for (const TSharedPtr<FJsonValue>& Value : Report->GetArrayField(TEXT("converted")))
 	{
 		const TSharedPtr<FJsonObject>& Converted = Value->AsObject();

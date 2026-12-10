@@ -3,6 +3,7 @@
 
 mod builtins;
 pub mod built;
+pub mod config;
 pub mod docs;
 mod editors;
 #[cfg(test)]

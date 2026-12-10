@@ -736,9 +736,14 @@ impl<'a> Program<'a> {
             }
         }
         // Any other object of the component's own is one it made itself, which the input gives
-        // no values of, such as the body setup a dynamic mesh component makes when it loads.
-        if let Some((field, value)) = values.iter().find(|(_, v)| own_subobject(package, &c.name, v)) {
-            cannot!("{what}'s {field}, which holds {}, an object the component made itself but not as a default subobject", value.as_str().unwrap_or_default());
+        // no values of, such as the body setup a dynamic mesh component makes when it loads, or
+        // instanced subobjects inside an array/struct field like AssetUserData.
+        if let Some((field, path)) = values
+            .iter()
+            .filter(|(f, _)| self.asset_fields_holder(&c.class, f).is_none())
+            .find_map(|(f, v)| find_own_subobject(package, &c.name, v).map(|p| (f, p)))
+        {
+            cannot!("{what}'s {field}, which holds {path}, an object the component made itself but not as a default subobject");
         }
         Ok((values, held))
     }
@@ -1090,6 +1095,7 @@ fn read_stub(f: &loom_cooked::Function) -> Result<Option<Stub>> {
     let mut copies = Vec::new();
     for s in code {
         match &s.expr {
+            Cooked::Nothing => {}
             Cooked::LetOnPersistentFrame { variable, value } => match value.as_ref() {
                 Cooked::Local { variable: param } | Cooked::LocalOut { variable: param } | Cooked::Instance { variable: param } | Cooked::Default { variable: param } => {
                     copies.push((variable.name.clone(), param.name.clone()))
@@ -1195,6 +1201,17 @@ fn own_subobject(package: &str, component: &str, value: &Value) -> bool {
         .and_then(|s| s.rsplit_once(':'))
         .and_then(|(_, inner)| inner.rsplit_once('.'))
         .is_some_and(|(outer, _)| outer == component || outer.strip_suffix("_GEN_VARIABLE") == Some(component))
+}
+
+fn find_own_subobject<'a>(package: &str, component: &str, value: &'a Value) -> Option<&'a str> {
+    if own_subobject(package, component, value) {
+        return value.as_str();
+    }
+    match value {
+        Value::Array(items) => items.iter().find_map(|item| find_own_subobject(package, component, item)),
+        Value::Object(map) => map.values().find_map(|v| find_own_subobject(package, component, v)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

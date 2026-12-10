@@ -519,6 +519,10 @@ fn local_of(v: &Cooked) -> Option<&str> {
     }
 }
 
+fn next_stmt(code: &[loom_cooked::Statement], from: usize) -> Option<usize> {
+    ((from + 1)..code.len()).find(|&k| !matches!(code[k].expr, Cooked::Nothing))
+}
+
 fn message_at(code: &[loom_cooked::Statement], i: usize) -> Option<Message> {
     // object = Conv_InterfaceToObject(value)
     let Cooked::Let { variable, value: conv } = &code[i].expr else { return None };
@@ -529,34 +533,40 @@ fn message_at(code: &[loom_cooked::Statement], i: usize) -> Option<Message> {
     }
     let [value] = args.as_slice() else { return None };
     // cast = object as the interface
-    let Cooked::Let { variable, value: to } = &code[i + 1].expr else { return None };
+    let i1 = next_stmt(code, i)?;
+    let Cooked::Let { variable, value: to } = &code[i1].expr else { return None };
     let cast = local_of(variable)?;
     let Cooked::ObjectToInterface { value: from, .. } = to.as_ref() else { return None };
     if local_of(from) != Some(object) {
         return None;
     }
     // success = the cast is valid
-    let Cooked::Let { variable, value: test } = &code[i + 2].expr else { return None };
+    let i2 = next_stmt(code, i1)?;
+    let Cooked::Let { variable, value: test } = &code[i2].expr else { return None };
     let success = local_of(variable)?;
     let Cooked::Cast { conversion: loom_cooked::Conversion::InterfaceToBool, value: tested } = test.as_ref() else { return None };
     if local_of(tested) != Some(cast) {
         return None;
     }
-    let Cooked::JumpIfNot { condition, to: failed } = &code[i + 3].expr else { return None };
+    let i3 = next_stmt(code, i2)?;
+    let Cooked::JumpIfNot { condition, to: failed } = &code[i3].expr else { return None };
     if local_of(condition) != Some(success) {
         return None;
     }
-    let into = |k: usize| code.iter().enumerate().any(|(j, s)| j != i + 3 && matches!(s.expr, Cooked::Jump { to } | Cooked::JumpIfNot { to, .. } | Cooked::PushExecutionFlow { to } if to == code[k].at));
+    let into = |k: usize| code.iter().enumerate().any(|(j, s)| j != i3 && matches!(s.expr, Cooked::Jump { to } | Cooked::JumpIfNot { to, .. } | Cooked::PushExecutionFlow { to } if to == code[k].at));
     // A call with no outputs has no failure of its own: the test jumps past the call, to the
     // statement after it.
-    if code.get(i + 5).is_some_and(|after| after.at == *failed)
-        && through(&code[i + 4].expr, cast)
-        && !read_elsewhere(code, cast, &[i + 2, i + 4])
-        && !read_elsewhere(code, object, &[i + 1])
-        && !read_elsewhere(code, success, &[i + 3])
-        && !(i + 1..=i + 4).any(into)
-    {
-        return Some(Message { cleared: vec![i, i + 1, i + 2, i + 3], call: i + 4, value: value.clone() });
+    if let Some(i4) = next_stmt(code, i3) {
+        let after_call = next_stmt(code, i4);
+        if (code.get(i4 + 1).is_some_and(|after| after.at == *failed) || after_call.is_some_and(|k| code[k].at == *failed))
+            && through(&code[i4].expr, cast)
+            && !read_elsewhere(code, cast, &[i2, i4])
+            && !read_elsewhere(code, object, &[i1])
+            && !read_elsewhere(code, success, &[i3])
+            && !(i1..=i4).any(into)
+        {
+            return Some(Message { cleared: vec![i, i1, i2, i3], call: i4, value: value.clone() });
+        }
     }
     // The failure: outputs set, then a jump back to after the call, reached only by the test.
     let f = code.iter().position(|s| s.at == *failed)?;
@@ -564,7 +574,7 @@ fn message_at(code: &[loom_cooked::Statement], i: usize) -> Option<Message> {
         return None;
     }
     let mut end = f;
-    while matches!(code.get(end)?.expr, Cooked::Let { .. }) {
+    while matches!(code.get(end)?.expr, Cooked::Let { .. } | Cooked::Nothing) {
         end += 1;
     }
     let Cooked::Jump { to: resume } = code[end].expr else { return None };
@@ -575,33 +585,36 @@ fn message_at(code: &[loom_cooked::Statement], i: usize) -> Option<Message> {
     // resumes, as a call whose value a variable takes, and the failure then sets those.
     // The call is the first statement through the cast after the test, which may first set the
     // locals the call takes, as an argument converted to the parameter's type.
-    let call = (i + 4..after).find(|&k| through(&code[k].expr, cast))?;
-    let arg = |s: &Cooked| matches!(s, Cooked::Let { variable, .. } if local_of(variable).is_some_and(|a| reads_local(&code[call].expr, a)));
-    if !code[i + 4..call].iter().all(|s| arg(&s.expr)) {
+    let call = (i3 + 1..after).find(|&k| through(&code[k].expr, cast))?;
+    let arg = |s: &Cooked| matches!(s, Cooked::Nothing) || matches!(s, Cooked::Let { variable, .. } if local_of(variable).is_some_and(|a| reads_local(&code[call].expr, a)));
+    if !code[i3 + 1..call].iter().all(|s| arg(&s.expr)) {
         return None;
     }
-    let copies: Vec<&str> = code[call + 1..after]
-        .iter()
-        .map(|s| match &s.expr {
-            Cooked::Let { variable, value } if local_of(value).is_some_and(|v| reads_local(&code[call].expr, v)) => local_of(variable),
-            _ => None,
-        })
-        .collect::<Option<_>>()?;
+    let mut copies = Vec::new();
+    for s in &code[call + 1..after] {
+        match &s.expr {
+            Cooked::Nothing => {}
+            Cooked::Let { variable, value } if local_of(value).is_some_and(|v| reads_local(&code[call].expr, v)) => {
+                copies.push(local_of(variable)?);
+            }
+            _ => return None,
+        }
+    }
     // The failure sets only the call's outputs, or the locals they are copied into.
-    let output = |s: &Cooked| matches!(s, Cooked::Let { variable, .. } if local_of(variable).is_some_and(|o| reads_local(&code[call].expr, o) || copies.contains(&o)));
+    let output = |s: &Cooked| matches!(s, Cooked::Nothing) || matches!(s, Cooked::Let { variable, .. } if local_of(variable).is_some_and(|o| reads_local(&code[call].expr, o) || copies.contains(&o)));
     if !code[f..end].iter().all(|s| output(&s.expr)) {
         return None;
     }
-    if !through(&code[call].expr, cast) || read_elsewhere(code, cast, &[i + 2, call]) || read_elsewhere(code, object, &[i + 1]) || read_elsewhere(code, success, &[i + 3]) {
+    if !through(&code[call].expr, cast) || read_elsewhere(code, cast, &[i2, call]) || read_elsewhere(code, object, &[i1]) || read_elsewhere(code, success, &[i3]) {
         return None;
     }
     let jumps_to = |at: u32| {
-        code.iter().enumerate().any(|(k, s)| k != i + 3 && matches!(s.expr, Cooked::Jump { to } | Cooked::JumpIfNot { to, .. } | Cooked::PushExecutionFlow { to } if to == at))
+        code.iter().enumerate().any(|(k, s)| k != i3 && matches!(s.expr, Cooked::Jump { to } | Cooked::JumpIfNot { to, .. } | Cooked::PushExecutionFlow { to } if to == at))
     };
-    if jumps_to(*failed) || (i + 1..=i + 3).any(|k| jumps_to(code[k].at)) || (f + 1..=end).any(|k| jumps_to(code[k].at)) {
+    if jumps_to(*failed) || (i1..=i3).any(|k| jumps_to(code[k].at)) || (f + 1..=end).any(|k| jumps_to(code[k].at)) {
         return None;
     }
-    let mut cleared = vec![i, i + 1, i + 2, i + 3];
+    let mut cleared = vec![i, i1, i2, i3];
     cleared.extend(f..=end);
     Some(Message { cleared, call, value: value.clone() })
 }

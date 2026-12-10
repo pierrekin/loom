@@ -579,13 +579,20 @@ fn what_a_components_default_subobject_sets_is_a_field_through_the_field_that_ho
     assert!(source.contains("component Mesh: DynamicMeshComponent\n"), "{source}");
 
     // An object of the component's own that is no default subobject is one it made itself, whose
-    // values the input does not give.
+    // values the input does not give — directly or inside an array field like AssetUserData.
     let mut made = mesh(&own, json!({}));
     made.values.insert("MeshBodySetup".into(), json!(format!("{FOLDER}/BP_Shop.BP_Shop_C:Mesh_GEN_VARIABLE.BodySetup_0")));
     class_of(&mut bp).components = vec![made];
     let lifted = lift(&db(), vec![bp.clone()]).unwrap();
     let err = format!("{:#}", lifted[0].source.as_ref().unwrap_err());
     assert!(err.contains("MeshBodySetup, which holds /Game/Shop/BP_Shop.BP_Shop_C:Mesh_GEN_VARIABLE.BodySetup_0, an object the component made itself"), "{err}");
+
+    let mut nested = mesh(&own, json!({}));
+    nested.values.insert("AssetUserData".into(), json!([format!("{FOLDER}/BP_Shop.BP_Shop_C:Mesh_GEN_VARIABLE.UserData_0")]));
+    class_of(&mut bp).components = vec![nested];
+    let lifted = lift(&db(), vec![bp.clone()]).unwrap();
+    let err = format!("{:#}", lifted[0].source.as_ref().unwrap_err());
+    assert!(err.contains("AssetUserData, which holds /Game/Shop/BP_Shop.BP_Shop_C:Mesh_GEN_VARIABLE.UserData_0, an object the component made itself"), "{err}");
 
     // A field that holds a default subobject and points at another object is unexpected.
     class_of(&mut bp).components = vec![mesh("/Game/Shop/BP_Other.BP_Other_C:Mesh_GEN_VARIABLE.DynamicMesh", json!({}))];
@@ -2564,6 +2571,42 @@ fn an_input_key_event_is_its_nodes_handler_with_what_its_binding_sets() {
     let source = source_of(&lifted, "/Game/Shop/BP_Shop");
     assert!(source.contains("on InputKey(InputKey: \"V\", bControl: true).Pressed(Key: Key) {\n    Copied = 1\n}\n"), "{source}");
     assert!(source.contains("on InputKey(InputKey: \"F8\", bConsumeInput: false, bExecuteWhenPaused: true).Released(Key: Key) {\n    Copied = 0\n}\n"), "{source}");
+    compiles(&[source]);
+}
+
+#[test]
+fn event_stubs_with_editor_tracepoints_lift() {
+    // Blueprints compiled in the interactive editor emit EX_Tracepoint / EX_WireTracepoint
+    // (serialized as Nothing) before and between the stub's parameter copies and ubergraph call.
+    let copied = int_prop("Copied");
+    let entry = int_param("EntryPoint", "in");
+    let held = int_prop("K2Node_CustomEvent_Amount");
+    let graph_code = vec![
+        computed_jump(0, &entry),
+        json!({"at": 10, "token": "Nothing"}),
+        let_(11, member("BP_Shop", copied.clone()), local(held.clone())),
+    ];
+    let graph = function("ExecuteUbergraph_BP_Shop", vec![entry, held.clone()], graph_code, 30);
+    let amount = int_param("Amount", "in");
+    let copy = json!({
+        "at": 3,
+        "token": "LetOnPersistentFrame",
+        "variable": variable(&format!("{}:ExecuteUbergraph_BP_Shop", class("BP_Shop")), &held),
+        "value": local(amount.clone()),
+    });
+    let stub_code = vec![
+        json!({"at": 0, "token": "Nothing"}),
+        json!({"at": 1, "token": "Nothing"}),
+        copy,
+        json!({"at": 21, "token": "Nothing"}),
+        at(23, call(&format!("{}:ExecuteUbergraph_BP_Shop", class("BP_Shop")), vec![int(10)])),
+    ];
+    let custom = function("AddStock", vec![amount], stub_code, 38);
+    let bp = blueprint("BP_Shop", vec![copied], json!({}), vec![graph, custom]);
+
+    let lifted = lift(&db(), vec![bp]).unwrap();
+    let source = source_of(&lifted, "/Game/Shop/BP_Shop");
+    assert!(source.contains("event AddStock(Amount: int) {\n    Copied = Amount\n}\n"), "{source}");
     compiles(&[source]);
 }
 

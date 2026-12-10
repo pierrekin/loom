@@ -134,14 +134,13 @@ fn lift(inputs: &[PathBuf], project: &project::Project, report: Option<&Path>, g
     let mut refused = Vec::new();
     let assets = read.clone();
     for lifted in loom::lift::lift(&db, read)? {
-        let relative = lifted.path.strip_prefix("/Game/").with_context(|| format!("{} is not under /Game", lifted.path))?;
-        let file = project.root.join("Content").join(format!("{relative}.lm"));
+        let (rel_source, file) = loom::config::package_to_source(&project.root, &lifted.path)?;
         match lifted.source {
             Ok(source) => {
                 std::fs::create_dir_all(file.parent().unwrap())?;
                 std::fs::write(&file, source).with_context(|| format!("writing {}", file.display()))?;
                 println!("wrote {}", file.display());
-                written.push(serde_json::json!({"path": lifted.path, "source": format!("Content/{relative}.lm")}));
+                written.push(serde_json::json!({"path": lifted.path, "source": rel_source}));
             }
             Err(err) => {
                 // An error that is not a refusal is a fault in the lifter.

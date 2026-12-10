@@ -353,13 +353,17 @@ fn is_under(folder: &str, outer: &str) -> bool {
     folder == outer || folder.strip_prefix(outer).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The project's Loom settings, from Project Settings > Plugins > Loom.
+/// The project's Loom settings, from Project Settings > Plugins > Loom or `loom.json`.
 #[derive(Debug, Default, Deserialize)]
 struct Settings {
     /// The paths whose Blueprint classes a Blueprint may hold as components and widgets. Empty
-    /// allows any class.
+    /// allows any class (unless `instancing_deny` is set).
     #[serde(default)]
     instanced_class_paths: Vec<String>,
+    /// Paths whose Blueprint classes may not be instanced unless matched by a more-specific entry
+    /// in `instanced_class_paths`.
+    #[serde(default)]
+    instancing_deny: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -769,19 +773,42 @@ impl TypeDb {
     }
 
     /// Whether a Blueprint may hold an instance of a class, as a component or a widget: a native
-    /// class always, and a Blueprint class when the project's InstancedClassPaths are empty or one
-    /// of them holds it. A path holds what is under it as a whole folder: /Game/Lib holds
-    /// /Game/Lib/X, not /Game/Library/X.
+    /// class always; when `instancing_deny` is empty, a Blueprint class is allowed if
+    /// `instanced_class_paths` is empty or holds it; when `instancing_deny` is set, the most
+    /// specific matching allow/deny prefix wins (ties go to allow, unmatched classes are allowed).
     pub fn may_instance(&self, class: &str) -> bool {
-        let paths = &self.dump.settings.instanced_class_paths;
-        class.starts_with("/Script/")
-            || paths.is_empty()
-            || paths.iter().any(|path| class.starts_with(&format!("{}/", path.trim_end_matches('/'))))
+        if class.starts_with("/Script/") {
+            return true;
+        }
+        let under = |path: &String| class.starts_with(&format!("{}/", path.trim_end_matches('/')));
+        let allow = &self.dump.settings.instanced_class_paths;
+        let deny = &self.dump.settings.instancing_deny;
+        if deny.is_empty() {
+            return allow.is_empty() || allow.iter().any(under);
+        }
+        let best_allow = allow.iter().filter(|p| under(p)).map(|p| p.trim_end_matches('/').len()).max();
+        let best_deny = deny.iter().filter(|p| under(p)).map(|p| p.trim_end_matches('/').len()).max();
+        match (best_allow, best_deny) {
+            (Some(a), Some(d)) => a >= d,
+            (None, Some(_)) => false,
+            _ => true,
+        }
     }
 
-    /// The project's InstancedClassPaths, as its settings list them.
+    /// Overrides the instancing allow/deny rules from `loom.json`.
+    pub fn apply_instancing(&mut self, allow: Vec<String>, deny: Vec<String>) {
+        self.dump.settings.instanced_class_paths = allow;
+        self.dump.settings.instancing_deny = deny;
+    }
+
+    /// The project's InstancedClassPaths / instancing allow list.
     pub fn instanced_class_paths(&self) -> &[String] {
         &self.dump.settings.instanced_class_paths
+    }
+
+    /// The project's instancing deny list, from `loom.json`.
+    pub fn instancing_deny(&self) -> &[String] {
+        &self.dump.settings.instancing_deny
     }
 
     /// Adds a Blueprint this compile declares, so other Blueprints in it can use it.
@@ -1468,5 +1495,15 @@ mod tests {
         assert!(db.may_instance("/Game/Mine/Deep/BP_X.BP_X_C"));
         assert!(!db.may_instance("/Game/Library/BP_X.BP_X_C"));
         assert!(!db.may_instance("/Game/BP_X.BP_X_C"));
+    }
+
+    #[test]
+    fn instancing_deny_and_allow_uses_most_specific_prefix() {
+        let mut db = db("");
+        db.apply_instancing(vec!["/Game/Mods".into()], vec!["/Game".into()]);
+        assert!(db.may_instance("/Script/Engine.StaticMeshComponent"));
+        assert!(!db.may_instance("/Game/Blueprints/Items/BP_MedKit.BP_MedKit_C"));
+        assert!(db.may_instance("/Game/Mods/LoomSmoke/WBP_Smoke.WBP_Smoke_C"));
+        assert!(db.may_instance("/TestPluginMod/Blueprints/BP_TPM_CustomBuildable.BP_TPM_CustomBuildable_C"));
     }
 }

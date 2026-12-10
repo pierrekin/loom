@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 · 2026-12-10
+
+### Added
+
+- Loom works inside your project's Unreal plugins, not just under `Content/`
+- [Project settings](/reference/project/) to configure:
+  - which project and plugin folders Loom uses
+  - folders Loom should skip
+  - which Blueprint classes can be used as components or widgets
+
+### Fixed
+
+- **Convert to Loom** no longer fails on Blueprints compiled in the Unreal editor
+- **Convert to Loom** skips Blueprints whose components hold subobjects in arrays or structs instead of writing invalid code
+- **Convert to Loom** reports when the Loom compiler is missing from the plugin
+- **Convert to Loom** no longer tries to convert Blueprint Macro Libraries
+- Loom no longer adds duplicate entries to the Message Log
+
 ## 0.2.0 · 2026-12-04
 
 ### Added

@@ -152,6 +152,15 @@ const FUNCTION_LIBRARY: &str = "/Script/Engine.BlueprintFunctionLibrary";
 /// its InstancedClassPaths, such as when some of its Blueprint classes only stand in for classes
 /// defined elsewhere, with a property layout of their own.
 fn not_instanced(what: &str, class: &str, db: &TypeDb) -> String {
+    if !db.instancing_deny().is_empty() {
+        let deny = db.instancing_deny().join(", ");
+        let allow = db.instanced_class_paths().join(", ");
+        return if allow.is_empty() {
+            format!("{} is a Blueprint class disallowed by loom.json's instancing rules (denied: {deny}); a {what} must be a native class or an allowed Blueprint class", short(class))
+        } else {
+            format!("{} is a Blueprint class disallowed by loom.json's instancing rules (denied: {deny}; allowed: {allow}); a {what} must be a native class or an allowed Blueprint class", short(class))
+        };
+    }
     format!(
         "{} is a Blueprint class outside the project's InstancedClassPaths ({}); a {what} must be a native class or a Blueprint class under one of them, as set in Project Settings > Plugins > Loom",
         short(class),

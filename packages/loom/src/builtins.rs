@@ -706,7 +706,7 @@ mod page {
     /// The page, from the tables.
     fn page() -> String {
         let mut out = String::from(
-            "---\ntitle: Built-ins\ndescription: The plain types, conversions, functions, methods and operators Loom gives.\n\
+            "---\ntitle: Built-ins\ndescription: Built-in types, conversions, functions, methods and operators.\n\
              sidebar:\n  order: 10\ntableOfContents:\n  maxHeadingLevel: 2\n---\n\n\
              <!-- Written by the compiler's tests from packages/loom/src/builtins.rs. Change that, not this. -->\n\n\
              What Loom gives without a class to look in. Each is written from the compiler's own \

@@ -30,8 +30,7 @@ public:
 private:
 	void OnContentChanged(const TArray<FFileChangeData>& Changes);
 
-	FString WatchedDir;
-	FDelegateHandle WatchHandle;
+	TArray<TPair<FString, FDelegateHandle>> WatchHandles;
 	FTSTicker::FDelegateHandle PendingBuild;
 	/** The menu items' icons that Unreal's own styles don't name. */
 	TSharedPtr<FSlateStyleSet> Style;

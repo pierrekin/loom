@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "0.2.0",
+	"VersionName": "0.3.0",
 	"FriendlyName": "Loom",
 	"Description": "Builds Blueprints from Loom sources, in the editor whenever one is saved, or headless.",
 	"Category": "Editor",

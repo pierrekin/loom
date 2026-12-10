@@ -10,7 +10,7 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{lower, ops, syntax, types};
+use crate::{config, lower, ops, syntax, types};
 
 pub struct Project {
     pub root: PathBuf,
@@ -212,9 +212,19 @@ impl Project {
         self.root.join("Intermediate/Loom/types.json")
     }
 
-    /// The types the plugin saved, read.
+    /// The project's Loom settings from `loom.json` (and optional `loom.local.json`).
+    pub fn config(&self) -> Result<config::ProjectConfig> {
+        config::ProjectConfig::load(&self.root)
+    }
+
+    /// The types the plugin saved, read, with `loom.json` instancing rules applied if configured.
     pub fn type_db(&self) -> Result<types::TypeDb> {
-        types::TypeDb::parse(&self.types_text()?).with_context(|| format!("reading {}", self.types_path().display()))
+        let mut db = types::TypeDb::parse(&self.types_text()?)
+            .with_context(|| format!("reading {}", self.types_path().display()))?;
+        if let Some(instancing) = self.config()?.instancing {
+            db.apply_instancing(instancing.allow, instancing.deny);
+        }
+        Ok(db)
     }
 
     fn types_text(&self) -> Result<String> {
@@ -242,22 +252,37 @@ impl Project {
         bail!("{} has no .uproject", self.root.display())
     }
 
-    /// Every .lm under Content, in order.
+    /// Every `.lm` under the project's configured content roots (defaulting to `/Game`, i.e.
+    /// `Content`), in order, excluding any configured `exclude` prefixes.
     pub fn sources(&self) -> Result<Vec<Source>> {
-        let content = self.root.join("Content");
-        let mut found = Vec::new();
-        if content.is_dir() {
-            find_sources(&content, &mut found)?;
+        let (scan_roots, excludes) = self.config()?.resolve(&self.root)?;
+        let mut sources = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for root in scan_roots {
+            if !root.dir.is_dir() {
+                continue;
+            }
+            let mut found = Vec::new();
+            find_sources(&root.dir, &mut found)?;
+            for path in found {
+                if !seen.insert(path.clone()) {
+                    continue;
+                }
+                let relative = path
+                    .strip_prefix(&root.mount.content_dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let package = format!("{}/{}", root.mount.name, relative.strip_suffix(".lm").unwrap());
+                if excludes.iter().any(|excl| config::package_is_under(&package, excl)) {
+                    continue;
+                }
+                let file = format!("{}/{relative}", root.mount.rel_content_dir);
+                sources.push(Source { file, package, path });
+            }
         }
-        found.sort();
-        Ok(found
-            .into_iter()
-            .map(|path| {
-                let relative = path.strip_prefix(&content).unwrap().to_string_lossy().replace('\\', "/");
-                let package = format!("/Game/{}", relative.strip_suffix(".lm").unwrap());
-                Source { file: format!("Content/{relative}"), package, path }
-            })
-            .collect())
+        sources.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(sources)
     }
 
     /// Compiles every source, writing nothing.
@@ -291,8 +316,7 @@ impl Project {
         if sources.is_empty() {
             return finish(errors, blueprints, Vec::new());
         }
-        let mut db = types::TypeDb::parse(&self.types_text()?)
-            .with_context(|| format!("reading {}", self.types_path().display()))?;
+        let mut db = self.type_db()?;
 
         let mut files = Vec::new();
         for source in &sources {
@@ -637,5 +661,58 @@ mod tests {
     fn reads_an_error_place() {
         let error = Error::from_compiler("Content/A.lm", &anyhow::anyhow!("4:18: expected a name, found '('"));
         assert_eq!(error.to_string(), "Content/A.lm:4:18: expected a name, found '('");
+    }
+
+    #[test]
+    fn loom_json_discovers_plugin_content_roots_and_respects_excludes() {
+        let project = project("plugin-roots", &[
+            ("Mods/BP_GameMod.lm", "blueprint BP_GameMod : Actor at /Game/Mods/BP_GameMod\n"),
+            ("Ignored/BP_Stub.lm", "blueprint BP_Stub : Actor at /Game/Ignored/BP_Stub\n"),
+        ]);
+        // Two content plugins + one code-only stub plugin with no Content directory.
+        let mod_a = project.root.join("Plugins/ModA");
+        std::fs::create_dir_all(mod_a.join("Content/Blueprints")).unwrap();
+        std::fs::write(mod_a.join("ModA.uplugin"), "{}").unwrap();
+        std::fs::write(
+            mod_a.join("Content/Blueprints/BP_A.lm"),
+            "blueprint BP_A : Actor at /ModA/Blueprints/BP_A\n",
+        )
+        .unwrap();
+
+        let lib = project.root.join("Plugins/SN2ModLib");
+        std::fs::create_dir_all(lib.join("Content")).unwrap();
+        std::fs::write(lib.join("SN2ModLib.uplugin"), "{}").unwrap();
+        std::fs::write(lib.join("Content/BP_Lib.lm"), "blueprint BP_Lib : Actor at /SN2ModLib/BP_Lib\n").unwrap();
+
+        let stub = project.root.join("Plugins/UWEStub");
+        std::fs::create_dir_all(&stub).unwrap();
+        std::fs::write(stub.join("UWEStub.uplugin"), "{}").unwrap();
+
+        std::fs::write(
+            project.root.join("loom.json"),
+            r#"{"roots": ["/Game/Mods", "Plugins/*/Content"], "exclude": ["Plugins/SN2ModLib/Content"]}"#,
+        )
+        .unwrap();
+
+        let sources = project.sources().unwrap();
+        let packages: Vec<&str> = sources.iter().map(|s| s.package.as_str()).collect();
+        let files: Vec<&str> = sources.iter().map(|s| s.file.as_str()).collect();
+        assert_eq!(packages, vec!["/Game/Mods/BP_GameMod", "/ModA/Blueprints/BP_A"]);
+        assert_eq!(files, vec!["Content/Mods/BP_GameMod.lm", "Plugins/ModA/Content/Blueprints/BP_A.lm"]);
+
+        // loom.local.json overrides roots per user without touching loom.json.
+        std::fs::write(project.root.join("loom.local.json"), r#"{"roots": ["/ModA"]}"#).unwrap();
+        let local_sources = project.sources().unwrap();
+        let local_packages: Vec<&str> = local_sources.iter().map(|s| s.package.as_str()).collect();
+        assert_eq!(local_packages, vec!["/ModA/Blueprints/BP_A"]);
+
+        // package_to_source maps plugin packages to Plugins/<Name>/Content/...
+        let (rel, abs) = config::package_to_source(&project.root, "/ModA/Blueprints/BP_A").unwrap();
+        assert_eq!(rel, "Plugins/ModA/Content/Blueprints/BP_A.lm");
+        assert_eq!(abs, mod_a.join("Content/Blueprints/BP_A.lm"));
+
+        let check = project.check().unwrap();
+        let _ = std::fs::remove_dir_all(&project.root);
+        assert!(check.ok, "{}", check.text());
     }
 }
