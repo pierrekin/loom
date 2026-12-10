@@ -6,7 +6,7 @@ resolver = "3"
 
 # One version for every package: the version a release is named after.
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 license = "Zlib"
 

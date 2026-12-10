@@ -356,6 +356,7 @@ int32 FLoomTypes::LoadNamed(const TArray<FString>& Names, const TSet<FName>& Ski
 	Filter.bRecursiveClasses = true;
 
 	TSet<FName> Wanted;
+	TArray<FString> DirectPaths;
 	FARFilter ByPath = Filter;
 	FARFilter ByFolder = Filter;
 	ByFolder.bRecursivePaths = true;
@@ -369,6 +370,7 @@ int32 FLoomTypes::LoadNamed(const TArray<FString>& Names, const TSet<FName>& Ski
 		else if (Name.StartsWith(TEXT("/")))
 		{
 			ByPath.PackageNames.Add(FName(FPackageName::ObjectPathToPackageName(Name)));
+			DirectPaths.AddUnique(Name);
 		}
 		else
 		{
@@ -391,10 +393,44 @@ int32 FLoomTypes::LoadNamed(const TArray<FString>& Names, const TSet<FName>& Ski
 	{
 		Registry.GetAssets(ByFolder, Found);
 	}
-	int32 Loaded = 0;
+	// Snapshot which assets are loaded before calling GetAsset(): loading one entry in a cooked
+	// package (e.g. a missing UBlueprint) can load another entry (its UBlueprintGeneratedClass)
+	// as a side effect before the loop reaches it.
+	TArray<bool> WasLoaded;
+	WasLoaded.Reserve(Found.Num());
 	for (const FAssetData& Asset : Found)
 	{
-		if (!Skip.Contains(Asset.PackageName) && !Asset.IsAssetLoaded() && Asset.GetAsset())
+		WasLoaded.Add(Asset.IsAssetLoaded());
+	}
+	TSet<FName> HandledPackages;
+	int32 Loaded = 0;
+	for (int32 Index = 0; Index < Found.Num(); ++Index)
+	{
+		const FAssetData& Asset = Found[Index];
+		HandledPackages.Add(Asset.PackageName);
+		if (!Skip.Contains(Asset.PackageName) && !WasLoaded[Index] && Asset.GetAsset())
+		{
+			++Loaded;
+		}
+	}
+	// Cooked assets inside mounted IoStore/.pak containers may not appear in the editor's
+	// AssetRegistry scan, so fall back to loading explicit /... paths directly.
+	for (const FString& Name : DirectPaths)
+	{
+		const FString PackagePath = FPackageName::ObjectPathToPackageName(Name);
+		const FName PackageName(PackagePath);
+		if (Skip.Contains(PackageName) || HandledPackages.Contains(PackageName))
+		{
+			continue;
+		}
+		if (Name.Contains(TEXT(".")))
+		{
+			if (!FindObject<UObject>(nullptr, *Name) && StaticLoadObject(UObject::StaticClass(), nullptr, *Name, nullptr, LOAD_NoWarn | LOAD_Quiet))
+			{
+				++Loaded;
+			}
+		}
+		else if (!FindPackage(nullptr, *PackagePath) && LoadPackage(nullptr, *PackagePath, LOAD_NoWarn | LOAD_Quiet))
 		{
 			++Loaded;
 		}

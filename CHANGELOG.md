@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 · 2026-12-10
+
+### Fixed
+
+- Building a Loom Blueprint that inherits from or references a cooked Blueprint no longer fails
+
 ## 0.3.0 · 2026-12-10
 
 ### Added
